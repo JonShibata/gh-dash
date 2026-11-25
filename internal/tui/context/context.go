@@ -46,14 +46,18 @@ type ProgramContext struct {
 	DynamicPreviewHeight int    // calculated preview height for bottom mode
 	PreviewPosition      string // resolved "right" or "bottom"
 	SidebarOpen          bool
-	Config               *config.Config
-	ConfigFlag           string
-	Version              string
-	View                 config.ViewType
-	Error                error
-	StartTask            func(task Task) tea.Cmd
-	Theme                theme.Theme
-	Styles               Styles
+	// LiveUpdates is true while the shared cache keeps the current view
+	// refreshed every few seconds. The list's "updated N ago" text is then
+	// dropped: it would only tick up and reset on every refresh.
+	LiveUpdates bool
+	Config      *config.Config
+	ConfigFlag  string
+	Version     string
+	View        config.ViewType
+	Error       error
+	StartTask   func(task Task) tea.Cmd
+	Theme       theme.Theme
+	Styles      Styles
 	// Unread is the unread-activity store shared with the gh-pr-watch
 	// daemon. A nil store reports no unread items.
 	Unread *unread.Store

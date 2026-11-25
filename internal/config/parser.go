@@ -226,6 +226,19 @@ type JenkinsConfig struct {
 	Job string `yaml:"job,omitempty"` // e.g. gha_fi_test_manager
 }
 
+// CacheDaemonConfig turns on the shared GitHub cache. With it enabled,
+// every gh-dash instance routes its GitHub reads through one background
+// process (`gh dash cache-daemon`), so identical queries from several
+// instances cost one request, and only the data some instance is
+// currently displaying is refreshed.
+type CacheDaemonConfig struct {
+	Enabled bool `yaml:"enabled,omitempty"`
+	// IntervalSeconds is how often displayed data is refreshed from
+	// GitHub. 0 uses defaults.refetchIntervalSeconds, or 30 if that is
+	// unset.
+	IntervalSeconds int `yaml:"intervalSeconds,omitempty"`
+}
+
 type RepoConfig struct {
 	BranchesRefetchIntervalSeconds int `yaml:"branchesRefetchIntervalSeconds,omitempty"`
 	PrsRefetchIntervalSeconds      int `yaml:"prsRefetchIntervalSeconds,omitempty"`
@@ -363,6 +376,7 @@ type Config struct {
 	IssuesSections           []IssuesSectionConfig        `yaml:"issuesSections"`
 	NotificationsSections    []NotificationsSectionConfig `yaml:"notificationsSections"`
 	Repo                     RepoConfig                   `yaml:"repo,omitempty"`
+	CacheDaemon              CacheDaemonConfig            `yaml:"cacheDaemon,omitempty"`
 	Defaults                 Defaults                     `yaml:"defaults"`
 	Keybindings              Keybindings                  `yaml:"keybindings"`
 	RepoPaths                map[string]string            `yaml:"repoPaths"`

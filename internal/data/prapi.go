@@ -1,6 +1,7 @@
 package data
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	checks "github.com/dlvhdr/x/gh-checks"
 	"github.com/shurcooL/githubv4"
 
+	"github.com/dlvhdr/gh-dash/v4/internal/cachedaemon"
 	"github.com/dlvhdr/gh-dash/v4/internal/config"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/theme"
 )
@@ -648,6 +650,7 @@ func SetClient(c *gh.GraphQLClient) {
 // enriched PR/Issue data. Call this when refreshing to ensure fresh data.
 func ClearEnrichmentCache() {
 	cachedClient = nil
+	InvalidateSharedCache()
 }
 
 // IsEnrichmentCacheCleared returns true if the enrichment cache is cleared.
@@ -668,7 +671,7 @@ func FetchPullRequests(query string, limit int, pageInfo *PageInfo) (PullRequest
 				gh.ClientOptions{Host: "localhost:3000", AuthToken: "fake-token"},
 			)
 		} else {
-			client, err = gh.DefaultGraphQLClient()
+			client, err = newGraphQLClient()
 		}
 	}
 
@@ -696,7 +699,7 @@ func FetchPullRequests(query string, limit int, pageInfo *PageInfo) (PullRequest
 	}
 	start := time.Now()
 	log.Info("FetchPullRequests start", "query", query, "limit", limit)
-	err = client.Query("SearchPullRequests", &queryResult, variables)
+	err = client.QueryWithContext(listLease(query, pageInfo == nil), "SearchPullRequests", &queryResult, variables)
 	elapsed := time.Since(start)
 	if err != nil {
 		log.Error("FetchPullRequests failed", "query", query, "elapsed_ms", elapsed.Milliseconds(), "err", err)
@@ -716,10 +719,23 @@ func FetchPullRequests(query string, limit int, pageInfo *PageInfo) (PullRequest
 	}, nil
 }
 
+// FetchPullRequest fetches the PR open in the sidebar. Through the shared
+// cache it leases the response, which keeps it fresh for as long as it is shown.
 func FetchPullRequest(prUrl string) (EnrichedPullRequestData, error) {
+	return fetchPullRequest(detailLease(prUrl), prUrl)
+}
+
+// FetchPullRequestForList fetches a PR's full check data for a row of the
+// list, not for the sidebar. It takes no lease, so it never displaces the
+// sidebar PR's, and a shared copy no older than maxAge will do.
+func FetchPullRequestForList(prUrl string, maxAge time.Duration) (EnrichedPullRequestData, error) {
+	return fetchPullRequest(cachedaemon.WithMaxAge(context.Background(), maxAge), prUrl)
+}
+
+func fetchPullRequest(ctx context.Context, prUrl string) (EnrichedPullRequestData, error) {
 	var err error
 	if client == nil {
-		client, err = gh.DefaultGraphQLClient()
+		client, err = newGraphQLClient()
 		if err != nil {
 			return EnrichedPullRequestData{}, err
 		}
@@ -744,7 +760,7 @@ func FetchPullRequest(prUrl string) (EnrichedPullRequestData, error) {
 	}
 	start := time.Now()
 	log.Info("FetchPullRequest start", "url", prUrl)
-	err = client.Query("FetchPullRequest", &queryResult, variables)
+	err = client.QueryWithContext(ctx, "FetchPullRequest", &queryResult, variables)
 	elapsed := time.Since(start)
 	if err != nil {
 		log.Error("FetchPullRequest failed", "url", prUrl, "elapsed_ms", elapsed.Milliseconds(), "err", err)

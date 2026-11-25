@@ -135,8 +135,12 @@ func (pr *PullRequest) renderCiStatus() string {
 		return "-"
 	}
 
-	accStatus := pr.GetStatusChecksRollup()
+	accStatus := pr.Data.CIState()
 	ciCellStyle := pr.getTextStyle()
+
+	if pr.Data.VerdictPending() {
+		return ciCellStyle.Foreground(pr.Ctx.Theme.FaintText).Render(constants.EmptyIcon)
+	}
 
 	switch accStatus {
 	case checks.CommitStateSuccess:

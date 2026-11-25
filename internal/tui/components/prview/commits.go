@@ -70,7 +70,7 @@ func (m *Model) renderCommits() string {
 				" ",
 				faint.Render(constants.SmallDotIcon),
 				" ",
-				m.commitStateSign(commit.StatusCheckRollup.State),
+				m.commitStateSign(m.commitState(i)),
 				" ",
 				faint.Render(fmt.Sprintf("%d/%d", stats.succeeded,
 					commit.StatusCheckRollup.Contexts.TotalCount)),

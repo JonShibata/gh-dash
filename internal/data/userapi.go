@@ -3,7 +3,6 @@ package data
 import (
 	"sync"
 
-	gh "github.com/cli/go-gh/v2/pkg/api"
 	graphql "github.com/cli/shurcooL-graphql"
 )
 
@@ -65,7 +64,7 @@ func FetchRepoUsers(owner, repoName string) ([]User, error) {
 	// Initialize client if needed
 	if client == nil {
 		var err error
-		client, err = gh.DefaultGraphQLClient()
+		client, err = newGraphQLClient()
 		if err != nil {
 			return nil, err
 		}
@@ -139,7 +138,7 @@ func FetchRepoTeams(owner, repoName string) ([]Team, error) {
 
 	if client == nil {
 		var err error
-		client, err = gh.DefaultGraphQLClient()
+		client, err = newGraphQLClient()
 		if err != nil {
 			return nil, err
 		}

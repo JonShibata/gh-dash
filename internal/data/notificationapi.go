@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -105,7 +106,7 @@ func getRESTClient() (*gh.RESTClient, error) {
 		return restClient, nil
 	}
 	var err error
-	restClient, err = gh.DefaultRESTClient()
+	restClient, err = newRESTClient()
 	return restClient, err
 }
 
@@ -145,17 +146,19 @@ func FetchNotifications(
 		fmt.Sscanf(pageInfo.EndCursor, "%d", &page)
 	}
 
+	group := fmt.Sprintf("notifications|%s|%v", readState, repoFilters)
+
 	if len(repoFilters) == 0 {
 		// No repo filter, fetch all notifications
 		path := fmt.Sprintf("notifications?per_page=%d&page=%d%s", limit, page, allParam)
 		log.Debug("Fetching notifications", "limit", limit, "page", page, "readState", readState)
-		err = client.Get(path, &allNotifications)
+		err = client.DoWithContext(listLease(group, page == 1), http.MethodGet, path, nil, &allNotifications)
 		if err != nil {
 			return NotificationsResponse{}, err
 		}
 	} else {
 		// Fetch notifications for each repo and combine
-		for _, repo := range repoFilters {
+		for i, repo := range repoFilters {
 			var repoNotifications []NotificationData
 			path := fmt.Sprintf(
 				"repos/%s/notifications?per_page=%d&page=%d%s",
@@ -175,7 +178,9 @@ func FetchNotifications(
 				"readState",
 				readState,
 			)
-			err = client.Get(path, &repoNotifications)
+			// Only the first request of the list resets the lease; the
+			// rest join it, so every repo's response stays fresh.
+			err = client.DoWithContext(listLease(group, page == 1 && i == 0), http.MethodGet, path, nil, &repoNotifications)
 			if err != nil {
 				log.Warn("Failed to fetch notifications for repo", "repo", repo, "err", err)
 				continue

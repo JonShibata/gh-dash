@@ -87,6 +87,9 @@ type Model struct {
 	detailFullscreen bool
 	// focusUrl is the --focus target; cleared once the Activity tab has jumped to it.
 	focusUrl string
+	// sharedInterval is the refresh interval of the shared cache daemon, or
+	// 0 when the daemon is off. See sharedDrivesView.
+	sharedInterval time.Duration
 }
 
 const (
@@ -395,7 +398,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			prevSection := m.getSectionAt(m.getPrevSectionId())
 			if prevSection != nil {
 				m.setCurrSectionId(prevSection.GetId())
-				cmd = m.onViewedRowChanged()
+				cmd = tea.Batch(m.onViewedRowChanged(), m.refreshOnNavigate())
 			}
 
 		case key.Matches(msg, m.keys.NextSection):
@@ -403,7 +406,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			nextSection := m.getSectionAt(nextSectionId)
 			if nextSection != nil {
 				m.setCurrSectionId(nextSection.GetId())
-				cmd = m.onViewedRowChanged()
+				cmd = tea.Batch(m.onViewedRowChanged(), m.refreshOnNavigate())
 			}
 
 		case key.Matches(msg, m.keys.Down):
@@ -505,6 +508,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if prSection, ok := currSection.(*prssection.Model); ok {
 					prSection.SoftReset()
 					cmds = append(cmds, prSection.FetchNextPageSectionRows()...)
+					prSection.MarkLoading() // the user asked for this one: show it working
 					// Force re-fetch the sidebar's enriched payload —
 					// EnrichCurrRow short-circuits when already enriched,
 					// so manual `r` would otherwise leave the sidebar
@@ -631,6 +635,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.prView, scmd = m.prView.Update(msg)
 				scmds = append(scmds, scmd)
 				m.syncSidebar()
+				scmds = append(scmds, m.fetchCommitChecks())
 				return m, tea.Batch(scmds...)
 
 			case key.Matches(msg, m.keys.OpenGithub):
@@ -963,13 +968,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sidebar.IsOpen = msg.Config.Defaults.Preview.Open
 		m.syncMainContentDimensions()
 
+		// Before the first fetch, so every GitHub call goes through the
+		// shared cache when it is enabled.
+		sharedCmd := m.setupSharedCache()
+
 		newSections, fetchSectionsCmds := m.fetchAllViewSections()
 		m.setCurrentViewSections(newSections)
 		m.tabs.SetCurrSectionId(1)
 		m.ctx.Unread.Load()
 		cmds = append(cmds, fetchSectionsCmds, m.tabs.Init(), fetchUser,
 			m.doRefreshAtInterval(), m.doUpdateFooterAtInterval(),
-			m.doReloadUnreadAtInterval())
+			m.doReloadUnreadAtInterval(), sharedCmd)
 
 	case intervalRefresh:
 		// Soft tick: trigger a fetch on the EXISTING sections rather than
@@ -993,12 +1002,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// terminals it falls back to the PID-claim slot. Either way
 		// the timer keeps running, so we resume the moment this pane
 		// becomes visible (or reclaims the slot) on a later tick.
+		//
+		// With the shared cache in charge of the view there is nothing to
+		// gate: every instance re-reads only what it displays, from the
+		// daemon, and the daemon polls GitHub once for all of them.
+		if m.sharedDrivesView() {
+			cmds = append(cmds, m.refreshDisplayed()...)
+			cmds = append(cmds, m.doRefreshAtInterval())
+			break
+		}
 		if !pollgate.ShouldPoll() {
 			cmds = append(cmds, m.doRefreshAtInterval())
 			break
 		}
 		cmds = append(cmds, m.softRefreshExistingSections()...)
 		cmds = append(cmds, m.prView.RefreshEnrichedCurrRow(), m.doRefreshAtInterval())
+
+	case sharedUpdateMsg:
+		// The daemon refreshed something this instance displays; pick it up
+		// from the daemon's copy, which costs no GitHub request.
+		cmds = append(cmds, waitForSharedUpdate())
+		if m.sharedDrivesView() {
+			cmds = append(cmds, m.refreshDisplayed()...)
+		}
 
 	case userFetchedMsg:
 		m.ctx.User = msg.user
@@ -1035,7 +1061,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch inner := msg.Msg.(type) {
 			case prssection.SectionPullRequestsFetchedMsg:
 				cmds = append(cmds, m.fetchStacks(repoNames(inner.Prs))...)
+				cmds = append(cmds, m.fetchChecksVerdicts(msg.SectionId))
 			case tasks.UpdatePRMsg:
+				// A write makes every shared copy of the PR stale.
+				data.InvalidateSharedCache()
 				if inner.Repo != "" {
 					m.ctx.Stacks.Invalidate(inner.Repo)
 					cmds = append(cmds, m.fetchStacks([]string{inner.Repo})...)
@@ -1077,10 +1106,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.focusUrl = ""
 			}
 			m.prs[msg.Id].(*prssection.Model).EnrichPR(msg.Data)
+			m.recordChecksVerdict(msg.Id, msg.Data)
 			syncCmd := m.syncSidebar()
 			cmds = append(cmds, syncCmd)
 		} else {
 			log.Error("failed enriching pr", "err", msg.Err)
+		}
+
+	case listChecksMsg:
+		m.onListChecks(msg)
+
+	case commitChecksMsg:
+		if m.onCommitChecks(msg) {
+			cmds = append(cmds, m.syncSidebar())
 		}
 
 	case prview.CopilotWorkMsg:
@@ -1297,6 +1335,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ctx.Error = msg.Err
 	}
 
+	m.ctx.LiveUpdates = m.sharedDrivesView()
 	m.syncProgramContext()
 
 	var bsCmd tea.Cmd
@@ -1340,6 +1379,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		sectionCmd,
 		prViewCmd,
 		issueSidebarCmd,
+		m.fetchCommitChecks(),
 	)
 
 	return m, tea.Batch(cmds...)
@@ -1541,6 +1581,12 @@ func (m *Model) onViewedRowChanged() tea.Cmd {
 	m.prView.GoToFirstTab()
 	sidebarCmd := m.syncSidebar()
 	enrichCmd := m.prView.EnrichCurrRow()
+	if m.sharedDrivesView() {
+		// Moving to a PR is a navigation: its detail may be older than the
+		// refresh interval even when it was loaded before. The daemon
+		// answers from its copy when that is fresh.
+		enrichCmd = m.prView.RefreshEnrichedCurrRow()
+	}
 	m.sidebar.ScrollToTop()
 	m.notificationView.ResetSubject()
 	keys.SetNotificationSubject(keys.NotificationSubjectNone)
@@ -2114,7 +2160,13 @@ func (m *Model) fetchAllViewSections() ([]section.Section, tea.Cmd) {
 		m.notifications = s
 		return s, tea.Batch(cmds...)
 	case config.PRsView:
-		s, prcmds := prssection.FetchAllSections(m.ctx, m.prs)
+		only := -1
+		if m.sharedDrivesView() {
+			// Only the tab on screen is fetched; the others load when the
+			// user first navigates to them.
+			only = max(m.currSectionId, 1)
+		}
+		s, prcmds := prssection.FetchSections(m.ctx, m.prs, only)
 		cmds = append(cmds, prcmds)
 		return s, tea.Batch(cmds...)
 	default:
@@ -2459,6 +2511,9 @@ type intervalRefresh time.Time
 // `refetchIntervalSeconds` for live CI watching without rewriting the
 // minutes default. Returns 0 to disable.
 func (m *Model) refetchInterval() time.Duration {
+	if m.sharedInterval > 0 {
+		return m.sharedInterval
+	}
 	if s := m.ctx.Config.Defaults.RefetchIntervalSeconds; s > 0 {
 		return time.Duration(s) * time.Second
 	}

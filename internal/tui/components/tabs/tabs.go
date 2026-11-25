@@ -125,6 +125,15 @@ func (m *Model) SetSections(sections []section.Section) {
 	m.UpdateTabTitles()
 }
 
+// sectionHasData is false for a section that is waiting for its first
+// fetch, whose count would read "0" rather than "unknown".
+func sectionHasData(s section.Section) bool {
+	if f, ok := s.(interface{ HasFetched() bool }); ok {
+		return f.HasFetched()
+	}
+	return true
+}
+
 func (m *Model) UpdateTabTitles() {
 	titles := make([]string, 0)
 	for i, tab := range m.sectionTabs {
@@ -137,7 +146,7 @@ func (m *Model) UpdateTabTitles() {
 			}
 		} else if tab.section.GetIsLoading() {
 			title = fmt.Sprintf("%s %s", title, m.sectionTabs[i].spinner.View())
-		} else if m.ctx.Config.Theme.Ui.SectionsShowCount {
+		} else if m.ctx.Config.Theme.Ui.SectionsShowCount && sectionHasData(tab.section) {
 			title = fmt.Sprintf("%s (%s)", title,
 				utils.ShortNumber(tab.section.GetTotalCount()))
 		}

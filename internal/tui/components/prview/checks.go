@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/dlvhdr/gh-dash/v4/internal/data"
+	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prrow"
 	ghchecks "github.com/dlvhdr/x/gh-checks"
 )
 
@@ -58,6 +59,44 @@ func (m *Model) renderChecksOverview() string {
 	}
 
 	return box.Render(lipgloss.JoinVertical(lipgloss.Left, parts...))
+}
+
+// checksStatusOf is the status of the checks section for these counts: what
+// viewChecksStatus shows, and what the PR list must agree with. The second result
+// is false when there is nothing to report yet.
+func checksStatusOf(stats checksStats) (checkSectionStatus, bool) {
+	switch {
+	case stats.failed > 0:
+		return statusFailure, true
+	case stats.awaitingApproval > 0, stats.inProgress > 0:
+		return statusWaiting, true
+	case stats.succeeded > 0 || stats.failedOptional > 0:
+		return statusSuccess, true
+	}
+	return statusWaiting, false
+}
+
+// ChecksVerdict is the overall CI state of a PR as the Checks tab computes it:
+// a failure of only non-required checks counts as success. It also returns the URL
+// of the commit the verdict is for. ok is false until the PR is enriched with
+// check data.
+func ChecksVerdict(d *prrow.Data) (state ghchecks.CommitState, commitUrl string, ok bool) {
+	if d == nil || !d.IsEnriched || len(d.Enriched.Commits.Nodes) == 0 {
+		return "", "", false
+	}
+	m := Model{pr: &prrow.PullRequest{Data: d}}
+	status, ok := checksStatusOf(m.getChecksStats())
+	if !ok {
+		return "", "", false
+	}
+	commitUrl = string(d.Enriched.Commits.Nodes[0].Commit.CommitUrl)
+	switch status {
+	case statusFailure:
+		return ghchecks.CommitStateFailure, commitUrl, true
+	case statusSuccess:
+		return ghchecks.CommitStateSuccess, commitUrl, true
+	}
+	return ghchecks.CommitStatePending, commitUrl, true
 }
 
 func (m *Model) viewChecksStatus() (string, checkSectionStatus) {

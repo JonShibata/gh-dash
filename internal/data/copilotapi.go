@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -40,7 +41,8 @@ func FetchCopilotWork(repoNameWithOwner string, number int) (CopilotWork, error)
 		var events []timelineEvent
 		path := fmt.Sprintf("repos/%s/issues/%d/timeline?per_page=%d&page=%d",
 			repoNameWithOwner, number, timelinePageSize, page)
-		if err := client.Get(path, &events); err != nil {
+		lease := extraDetailLease(fmt.Sprintf("%s#%d", repoNameWithOwner, number), page == 1)
+		if err := client.DoWithContext(lease, http.MethodGet, path, nil, &events); err != nil {
 			return work, err
 		}
 		for _, e := range events {

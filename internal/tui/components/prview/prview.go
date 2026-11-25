@@ -75,6 +75,10 @@ type Model struct {
 	activityItems []activityItem
 	// commitCursor is the selected row in the Commits tab; d opens that commit's diff.
 	commitCursor int
+	// commitChecks holds, per commit of the open PR, the verdict the Checks tab
+	// would reach for it. Filled lazily by the Commits tab for commits whose
+	// GitHub rollup fails.
+	commitChecks map[string]commitVerdict
 	// copilotWork is the latest Copilot review cycle for copilotWorkUrl; only
 	// shown while a Copilot review request is still pending.
 	copilotWork    data.CopilotWork
@@ -134,6 +138,7 @@ func NewModel(ctx *context.ProgramContext) Model {
 		activityList:   viewport.New(viewport.WithWidth(0), viewport.WithHeight(0)),
 		activityDetail: viewport.New(viewport.WithWidth(0), viewport.WithHeight(0)),
 		activityDirty:  true,
+		commitChecks:   make(map[string]commitVerdict),
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"charm.land/log/v2"
-	gh "github.com/cli/go-gh/v2/pkg/api"
 	graphql "github.com/cli/shurcooL-graphql"
 	"github.com/shurcooL/githubv4"
 
@@ -102,7 +101,7 @@ func makeIssuesQuery(query string) string {
 func FetchIssues(query string, limit int, pageInfo *PageInfo) (IssuesResponse, error) {
 	var err error
 	if client == nil {
-		client, err = gh.DefaultGraphQLClient()
+		client, err = newGraphQLClient()
 	}
 
 	if err != nil {
@@ -128,7 +127,7 @@ func FetchIssues(query string, limit int, pageInfo *PageInfo) (IssuesResponse, e
 		"endCursor": (*graphql.String)(endCursor),
 	}
 	log.Debug("Fetching issues", "query", query, "limit", limit, "endCursor", endCursor)
-	err = client.Query("SearchIssues", &queryResult, variables)
+	err = client.QueryWithContext(listLease(query, pageInfo == nil), "SearchIssues", &queryResult, variables)
 	if err != nil {
 		return IssuesResponse{}, err
 	}
@@ -156,7 +155,7 @@ type IssuesResponse struct {
 func FetchIssue(issueUrl string) (IssueData, error) {
 	var err error
 	if client == nil {
-		client, err = gh.DefaultGraphQLClient()
+		client, err = newGraphQLClient()
 		if err != nil {
 			return IssueData{}, err
 		}
@@ -175,7 +174,7 @@ func FetchIssue(issueUrl string) (IssueData, error) {
 		"url": githubv4.URI{URL: parsedUrl},
 	}
 	log.Debug("Fetching Issue", "url", issueUrl)
-	err = client.Query("FetchIssue", &queryResult, variables)
+	err = client.QueryWithContext(detailLease(issueUrl), "FetchIssue", &queryResult, variables)
 	if err != nil {
 		return IssueData{}, err
 	}

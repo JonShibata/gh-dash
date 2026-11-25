@@ -2,6 +2,7 @@ package table
 
 import (
 	"fmt"
+	"hash/fnv"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/dlvhdr/gh-dash/v4/internal/config"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/common"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/listviewport"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/constants"
@@ -27,6 +29,24 @@ type Model struct {
 	dimensions     constants.Dimensions
 	rowsViewport   listviewport.Model
 	ContentHeight  int // Optional: override content height (0 = use default from config)
+
+	// lastRender is what the rows viewport was last filled from, so that
+	// SyncViewPortContent can skip rebuilding identical content.
+	lastRender renderKey
+	hasRender  bool
+	// renders counts how many times the rows were actually rebuilt.
+	renders int
+}
+
+// renderKey holds everything the rendered rows depend on.
+type renderKey struct {
+	rows, columns uint64
+	currItem      int
+	dimensions    constants.Dimensions
+	contentHeight int
+	config        *config.Config
+	compact       bool
+	separator     bool
 }
 
 type Column struct {
@@ -168,7 +188,71 @@ func (m *Model) cacheColumnWidths() {
 	}
 }
 
+// currentRenderKey fingerprints the inputs of the row rendering. It reads
+// the rows and columns themselves, rather than relying on callers to say
+// when they changed, because both are exported and replaced directly.
+func (m *Model) currentRenderKey() renderKey {
+	k := renderKey{
+		currItem:      m.rowsViewport.GetCurrItem(),
+		dimensions:    m.dimensions,
+		contentHeight: m.ContentHeight,
+		config:        m.ctx.Config,
+	}
+	if m.ctx.Config != nil {
+		k.compact = m.ctx.Config.Theme.Ui.Table.Compact
+		k.separator = m.ctx.Config.Theme.Ui.Table.ShowSeparator
+	}
+
+	h := fnv.New64a()
+	sep := []byte{0}
+	for _, row := range m.Rows {
+		for _, cell := range row {
+			_, _ = h.Write([]byte(cell))
+			_, _ = h.Write(sep)
+		}
+		_, _ = h.Write([]byte{1})
+	}
+	k.rows = h.Sum64()
+
+	h.Reset()
+	flag := func(b *bool) {
+		switch {
+		case b == nil:
+			_, _ = h.Write([]byte{2})
+		case *b:
+			_, _ = h.Write([]byte{1})
+		default:
+			_, _ = h.Write([]byte{0})
+		}
+	}
+	for _, c := range m.Columns {
+		_, _ = h.Write([]byte(c.Title))
+		_, _ = h.Write(sep)
+		flag(c.Hidden)
+		flag(c.Grow)
+		if c.Width != nil {
+			_, _ = fmt.Fprintf(h, "w%d", *c.Width)
+		}
+		if c.Align != nil {
+			_, _ = fmt.Fprintf(h, "a%v", *c.Align)
+		}
+		_, _ = h.Write(sep)
+	}
+	k.columns = h.Sum64()
+	return k
+}
+
+// SyncViewPortContent rebuilds the rendered rows. The program calls it after
+// every message, and rebuilding styles every cell of every row, so it does
+// nothing when none of the inputs changed since the last rebuild.
 func (m *Model) SyncViewPortContent() {
+	key := m.currentRenderKey()
+	if m.hasRender && key == m.lastRender {
+		return
+	}
+	m.lastRender, m.hasRender = key, true
+	m.renders++
+
 	headerColumns := m.renderHeaderColumns()
 	m.cacheColumnWidths()
 	renderedRows := make([]string, 0, len(m.Rows))

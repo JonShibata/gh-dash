@@ -15,6 +15,60 @@ type Data struct {
 	// ConflictParent is the number of the nearest PR below this one in its stack that
 	// conflicts with its base; 0 when none does.
 	ConflictParent int
+
+	// ChecksVerdict is the overall CI state the Checks tab arrives at once it has
+	// told required checks from non-required ones, for the commit ChecksVerdictCommit
+	// (its URL). GitHub's rollup on the list turns FAILURE when any check fails,
+	// required or not, so the list uses the verdict instead. Empty until computed.
+	ChecksVerdict       ghchecks.CommitState
+	ChecksVerdictCommit string
+	ChecksVerdictAt     time.Time
+}
+
+// LastCommitUrl is the URL of the PR's newest commit as the list query knows it.
+func (data Data) LastCommitUrl() string {
+	if data.Primary == nil || len(data.Primary.Commits.Nodes) == 0 {
+		return ""
+	}
+	return string(data.Primary.Commits.Nodes[0].Commit.CommitUrl)
+}
+
+// RollupState is the list's raw CI state: GitHub's rollup of the newest commit.
+func (data Data) RollupState() ghchecks.CommitState {
+	if data.Primary == nil || len(data.Primary.Commits.Nodes) == 0 {
+		return ghchecks.CommitStateUnknown
+	}
+	return ghchecks.CommitState(data.Primary.Commits.Nodes[0].Commit.StatusCheckRollup.State)
+}
+
+// RollupFailing reports whether GitHub's rollup says a check failed.
+func (data Data) RollupFailing() bool {
+	s := data.RollupState()
+	return s == ghchecks.CommitStateFailure || s == ghchecks.CommitStateError
+}
+
+// CIState is the CI state the list shows. It is the rollup, except that a
+// failing rollup gives way to the Checks tab's verdict for the same commit:
+// a failure of only non-required checks is a success there, and must be one
+// in the list.
+func (data Data) CIState() ghchecks.CommitState {
+	if data.RollupFailing() && data.hasCurrentVerdict() {
+		return data.ChecksVerdict
+	}
+	return data.RollupState()
+}
+
+func (data Data) hasCurrentVerdict() bool {
+	return data.ChecksVerdict != "" && data.ChecksVerdictCommit != "" &&
+		data.ChecksVerdictCommit == data.LastCommitUrl()
+}
+
+// VerdictPending reports whether the list cannot yet say if a failure is of a
+// required check: GitHub's rollup fails, but the verdict for this commit has
+// not come back. Showing the rollup then would flash a red cross that may turn
+// green a moment later.
+func (data Data) VerdictPending() bool {
+	return data.RollupFailing() && !data.hasCurrentVerdict()
 }
 
 // UnresolvedThreads is the number of review threads not yet resolved. Once

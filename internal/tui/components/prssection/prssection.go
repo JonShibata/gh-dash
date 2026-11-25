@@ -9,6 +9,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/log/v2"
+	checks "github.com/dlvhdr/x/gh-checks"
 
 	"github.com/dlvhdr/gh-dash/v4/internal/config"
 	"github.com/dlvhdr/gh-dash/v4/internal/data"
@@ -33,6 +34,9 @@ type Model struct {
 	// Cleared once the task is created so subsequent user-initiated
 	// fetches show normally.
 	SilentNextFetch bool
+	// checksAsked is when each PR's check data was last requested for its
+	// list status, so a PR is not asked for again before its ttl is up.
+	checksAsked map[string]time.Time
 }
 
 func NewModel(
@@ -280,6 +284,22 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 						msg.Prs[i].Enriched = old.Enriched
 					}
 				}
+				// Keep the Checks tab's verdict across refreshes, so a row does not
+				// flash back to GitHub's raw rollup while its verdict is re-fetched.
+				// The verdict is tied to a commit, so a push discards it on its own.
+				verdicts := make(map[string]prrow.Data, len(m.Prs))
+				for _, p := range m.Prs {
+					if p.ChecksVerdict != "" {
+						verdicts[p.GetUrl()] = p
+					}
+				}
+				for i, p := range msg.Prs {
+					if old, ok := verdicts[p.GetUrl()]; ok {
+						msg.Prs[i].ChecksVerdict = old.ChecksVerdict
+						msg.Prs[i].ChecksVerdictCommit = old.ChecksVerdictCommit
+						msg.Prs[i].ChecksVerdictAt = old.ChecksVerdictAt
+					}
+				}
 				m.Prs = msg.Prs
 			}
 			prrow.MarkStackConflicts(m.Prs)
@@ -318,6 +338,59 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 	m.Table = table
 
 	return m, tea.Batch(cmd, searchCmd, promptCmd, tableCmd)
+}
+
+// ChecksVerdictTargets returns the URLs of up to limit PRs whose list status
+// needs the Checks tab's verdict: GitHub's rollup says a check failed, but
+// that may be a check that is not required, and only the full check data can
+// tell. A PR is returned at most once per ttl, and not while its verdict for
+// the current commit is that recent.
+func (m *Model) ChecksVerdictTargets(now time.Time, ttl time.Duration, limit int) []string {
+	var urls []string
+	for _, pr := range m.Prs {
+		if len(urls) >= limit {
+			break
+		}
+		if pr.Primary == nil || !pr.RollupFailing() {
+			continue
+		}
+		url := pr.GetUrl()
+		if pr.ChecksVerdict != "" && pr.ChecksVerdictCommit == pr.LastCommitUrl() &&
+			now.Sub(pr.ChecksVerdictAt) < ttl {
+			continue
+		}
+		if asked, ok := m.checksAsked[url]; ok && now.Sub(asked) < ttl {
+			continue
+		}
+		if m.checksAsked == nil {
+			m.checksAsked = map[string]time.Time{}
+		}
+		m.checksAsked[url] = now
+		urls = append(urls, url)
+	}
+	return urls
+}
+
+// SetChecksVerdict records the Checks tab's verdict for the PR at url and
+// reports whether what the list shows for it changed.
+func (m *Model) SetChecksVerdict(url string, state checks.CommitState, commitUrl string, at time.Time) bool {
+	changed := false
+	for i := range m.Prs {
+		if m.Prs[i].Primary == nil || m.Prs[i].GetUrl() != url {
+			continue
+		}
+		before := m.Prs[i].CIState()
+		m.Prs[i].ChecksVerdict = state
+		m.Prs[i].ChecksVerdictCommit = commitUrl
+		m.Prs[i].ChecksVerdictAt = at
+		if m.Prs[i].CIState() != before {
+			changed = true
+		}
+	}
+	if changed {
+		m.Table.SetRows(m.BuildRows())
+	}
+	return changed
 }
 
 func (m *Model) EnrichPR(data data.EnrichedPullRequestData) {
@@ -651,13 +724,24 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 	}
 	cmds = append(cmds, fetchCmd)
 
-	m.IsLoading = true
+	// A silent fetch is a background refresh of rows already on screen. The tab
+	// shows a spinner in place of its title and count while a section loads, so
+	// raising the flag for every refresh made the tab bar flicker.
+	if !silent {
+		m.IsLoading = true
+	}
 	if isFirstFetch {
 		m.SetIsLoading(true)
 		cmds = append(cmds, m.Table.StartLoadingSpinner())
 	}
 
 	return cmds
+}
+
+// MarkLoading makes the section's tab show its spinner until the next fetch
+// lands, for a refresh the user asked for and so expects to see working.
+func (m *Model) MarkLoading() {
+	m.IsLoading = true
 }
 
 func (m *Model) ResetRows() {
@@ -678,9 +762,27 @@ func (m *Model) SoftReset() {
 	m.SilentNextFetch = true
 }
 
+// HasFetched reports whether a fetch has ever been started for the section.
+// A section that was created but never fetched has nothing to show yet.
+func (m *Model) HasFetched() bool {
+	return m.LastFetchTaskId != ""
+}
+
 func FetchAllSections(
 	ctx *context.ProgramContext,
 	prs []section.Section,
+) (sections []section.Section, fetchAllCmd tea.Cmd) {
+	return FetchSections(ctx, prs, -1)
+}
+
+// FetchSections builds a model for every configured PR section and starts
+// fetching the one with id `only`, or every one when only is negative. The
+// others are created empty, to be fetched when the user first navigates to
+// them.
+func FetchSections(
+	ctx *context.ProgramContext,
+	prs []section.Section,
+	only int,
 ) (sections []section.Section, fetchAllCmd tea.Cmd) {
 	fetchPRsCmds := make([]tea.Cmd, 0, len(ctx.Config.PRSections))
 	sections = make([]section.Section, 0, len(ctx.Config.PRSections))
@@ -701,6 +803,9 @@ func FetchAllSections(
 			sectionModel.ShowAuthorIcon = !*sectionConfig.Layout.AuthorIcon.Hidden
 		}
 		sections = append(sections, &sectionModel)
+		if only >= 0 && only != sectionModel.Id {
+			continue
+		}
 		fetchPRsCmds = append(
 			fetchPRsCmds,
 			sectionModel.FetchNextPageSectionRows()...)
@@ -761,7 +866,18 @@ func (m Model) GetPagerContent() string {
 	} else {
 		timeElapsed = fmt.Sprintf("~%v ago", timeElapsed)
 	}
-	if m.TotalCount > 0 {
+	if m.TotalCount > 0 && m.Ctx.LiveUpdates {
+		// The shared cache keeps this list a few seconds fresh, so "updated N
+		// seconds ago" would only count up and reset every refresh.
+		pagerContent = fmt.Sprintf(
+			"%v %v %v/%v (fetched %v)",
+			constants.WaitingIcon,
+			m.SingularForm,
+			m.Table.GetCurrItem()+1,
+			m.TotalCount,
+			len(m.Table.Rows),
+		)
+	} else if m.TotalCount > 0 {
 		pagerContent = fmt.Sprintf(
 			"%v Updated %v • %v %v/%v (fetched %v)",
 			constants.WaitingIcon,
