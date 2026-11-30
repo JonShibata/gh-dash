@@ -24,17 +24,23 @@ var (
 )
 
 type CommonStyles struct {
-	MainTextStyle       lipgloss.Style
-	FaintTextStyle      lipgloss.Style
-	FooterStyle         lipgloss.Style
-	ErrorStyle          lipgloss.Style
-	SuccessStyle        lipgloss.Style
-	DraftGlyph          string
-	PersonGlyph         string
-	WaitingGlyph        string
-	WaitingDotGlyph     string
-	FailureGlyph        string
-	SuccessGlyph        string
+	MainTextStyle   lipgloss.Style
+	FaintTextStyle  lipgloss.Style
+	FooterStyle     lipgloss.Style
+	ErrorStyle      lipgloss.Style
+	SuccessStyle    lipgloss.Style
+	DraftGlyph      string
+	PersonGlyph     string
+	WaitingGlyph    string
+	WaitingDotGlyph string
+	FailureGlyph    string
+	SuccessGlyph    string
+	// CheckGlyph is a plain check mark for a passed check or an approving
+	// review. SuccessGlyph, the check in a circle, is kept for a PR that is
+	// ready to merge, so the two never read as the same thing.
+	CheckGlyph string
+	// BotGlyph marks an approval left by a bot, in the check's green.
+	BotGlyph            string
 	MergedGlyph         string
 	CommentGlyph        string
 	ActionRequiredGlyph string
@@ -70,6 +76,12 @@ func BuildStyles(theme theme.Theme) CommonStyles {
 	s.SuccessGlyph = lipgloss.NewStyle().
 		Foreground(theme.SuccessText).
 		Render(constants.SuccessIcon)
+	s.CheckGlyph = lipgloss.NewStyle().
+		Foreground(theme.SuccessText).
+		Render(constants.ApprovedIcon)
+	s.BotGlyph = lipgloss.NewStyle().
+		Foreground(theme.SuccessText).
+		Render(constants.BotIcon)
 	s.CommentGlyph = lipgloss.NewStyle().
 		Foreground(theme.PrimaryText).
 		Render(constants.CommentIcon)

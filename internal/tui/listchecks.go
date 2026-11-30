@@ -86,11 +86,19 @@ func (m *Model) recordChecksVerdict(sectionId int, enriched data.EnrichedPullReq
 	if !ok {
 		return false
 	}
-	state, commitUrl, ok := prview.ChecksVerdict(&prrow.Data{Enriched: enriched, IsEnriched: true})
-	if !ok {
-		return false
+	// The Primary half is what the PR's own data is judged against, such as its draft flag.
+	d := &prrow.Data{Primary: s.PrimaryOf(enriched.Url), Enriched: enriched, IsEnriched: true}
+	now := time.Now()
+	changed := false
+	if state, commitUrl, ok := prview.ChecksVerdict(d); ok {
+		changed = s.SetChecksVerdict(enriched.Url, state, commitUrl, now)
 	}
-	return s.SetChecksVerdict(enriched.Url, state, commitUrl, time.Now())
+	if r, commitUrl, ok := prview.MergeReadiness(d); ok {
+		if s.SetReadiness(enriched.Url, r, commitUrl, now) {
+			changed = true
+		}
+	}
+	return changed
 }
 
 func (m *Model) onListChecks(msg listChecksMsg) {

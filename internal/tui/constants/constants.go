@@ -33,6 +33,8 @@ const (
 	ChangesRequestedIcon = ""
 	DotIcon              = ""
 	SmallDotIcon         = "⋅"
+	BotIcon              = "\U000f06a9" // nf-md-robot, a review left by a bot
+	MergeColumnIcon      = "\U000f062c" // nf-md-source_merge, the merge column heading
 	HorizontalLineIcon   = "─"
 	EmptyIcon            = ""
 	FailureIcon          = "󰅙"

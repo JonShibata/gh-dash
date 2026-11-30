@@ -106,7 +106,7 @@ func (m *Model) commitStateSign(state checks.CommitState) string {
 	case checks.CommitStatePending, checks.CommitStateExpected, checks.CommitStateUnknown:
 		return m.ctx.Styles.Common.WaitingGlyph
 	case checks.CommitStateSuccess:
-		return m.ctx.Styles.Common.SuccessGlyph
+		return m.ctx.Styles.Common.CheckGlyph
 	}
 
 	return ""

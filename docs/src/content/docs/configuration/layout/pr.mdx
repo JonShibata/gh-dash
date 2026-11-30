@@ -31,6 +31,7 @@ By default, PR views display the following columns in the order they're listed:
 1. [`numComments`] with a width of 3 columns.
 1. [`reviewStatus`] with a width of 3 columns.
 1. [`ci`] with a width of 3 columns.
+1. [`merge`] with a width of 3 columns.
 1. [`lines`] with a width of 16 columns.
 
 <Aside type="caution" title="Watch out!">
@@ -51,6 +52,7 @@ By default, PR views display the following columns in the order they're listed:
 [`numComments`]: #pr-number-of-comments-column
 [`reviewStatus`]: #pr-review-status-column
 [`ci`]:           #pr-continuous-integration-column
+[`merge`]:        #pr-merge-column
 [`lines`]:        #pr-lines-column
 
 ```yaml
@@ -204,6 +206,9 @@ This column displays the review status of a PR as an icon:
   the value of [`theme.colors.text.primary`].
 - When the PR has requested changes, the icon is <NerdFontIcon icon="nf-md-keyboard_return" /> and the
   color is the value of [`theme.colors.text.warning`].
+- When the only approvals, or the only requests for changes, come from bots such as
+  `github-actions`, the icon is <NerdFontIcon icon="nf-md-robot"/> in the same color, so a bot's
+  review isn't mistaken for a person's.
 
 The heading for this column is <NerdFontIcon icon="nf-md-account_check_outline"/>.
 
@@ -221,8 +226,9 @@ This column displays the CI status of a PR as an icon:
 
 - When the checks haven't finished running, the icon is <NerdFontIcon icon="nf-fa-clock"/> and
   the color is the value of [`theme.colors.text.faint`].
-- When the checks have all passed, the icon is <NerdFontIcon icon="nf-md-check_circle"/> and the
-  color is the value of [`theme.colors.text.success`].
+- When the checks have all passed, the icon is <NerdFontIcon icon="nf-md-check"/> and the
+  color is the value of [`theme.colors.text.success`]. A failure of only checks that are not
+  required counts as passing.
 - When at least one check failed, the icon is <NerdFontIcon icon="nf-md-close_circle"/> and the
   color is the value of [`theme.colors.text.warning`].
 
@@ -231,6 +237,31 @@ The heading for this column is <NerdFontIcon icon="nf-oct-checklist"/>
 [`theme.colors.text.faint`]: /configuration/theme#faint-text-color
 [`theme.colors.text.primary`]: /configuration/theme#primary-text-color
 [`theme.colors.text.warning`]: /configuration/theme#warning-text-color
+
+## PR Merge Column
+
+| Property | Type | Default                                            |
+| :------- | :--- | :------------------------------------------------- |
+| `merge`  | yaml | <Code code={`width: 3`} lang="yaml" frame="none"/> |
+
+This column displays whether an open PR can be merged as an icon. The check in a circle is
+reserved for this column and the other merge indicators, so it never means only that checks
+passed:
+
+- When the PR is ready to merge, the icon is <NerdFontIcon icon="nf-fa-check_circle"/> and the
+  color is the value of [`theme.colors.text.success`]. When the only approvals are from bots,
+  such as `github-actions`, the icon is <NerdFontIcon icon="nf-md-robot"/> in the same color.
+- When the PR has merge conflicts, the icon is <NerdFontIcon icon="nf-fa-warning"/> and the
+  color is the value of [`theme.colors.text.error`].
+- When the PR is behind its base branch, the icon is `󰇮`
+  and the color is the value of [`theme.colors.text.warning`].
+- Otherwise, including while the PR has not been checked yet, the icon is a neutral hollow
+  circle in the value of [`theme.colors.text.faint`].
+
+The heading for this column is <NerdFontIcon icon="nf-md-source_merge"/>.
+
+[`theme.colors.text.error`]: /configuration/theme#error-text-color
+[`theme.colors.text.success`]: /configuration/theme#success-text-color
 
 ## PR Labels Column
 

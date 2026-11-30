@@ -1,6 +1,7 @@
 package prview
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -66,5 +67,33 @@ func TestResolveSignedImageURL_ShortCircuits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.url, resolveSignedImageURL(tc.repo, tc.url))
 		})
+	}
+}
+
+func TestMatchHintKey(t *testing.T) {
+	single := extractImages([]string{"![a](x.png) ![b](y.png)"})
+	p, ok, tgt := MatchHintKey(single, "", "2")
+	if !ok || tgt == nil || tgt.URL != "y.png" || p != "" {
+		t.Fatalf("single digit: got %q %v %v", p, ok, tgt)
+	}
+	if _, ok, _ := MatchHintKey(single, "", "x"); ok {
+		t.Fatal("non-hint key was consumed")
+	}
+
+	var body string
+	for i := 0; i < 12; i++ {
+		body += fmt.Sprintf("![i](%d.png) ", i)
+	}
+	two := extractImages([]string{body})
+	p, ok, tgt = MatchHintKey(two, "", "1")
+	if !ok || tgt != nil || p != "1" {
+		t.Fatalf("prefix: got %q %v %v", p, ok, tgt)
+	}
+	p, ok, tgt = MatchHintKey(two, p, "b")
+	if !ok || tgt == nil || tgt.URL != "1.png" || p != "" {
+		t.Fatalf("second key: got %q %v %v", p, ok, tgt)
+	}
+	if p, ok, _ := MatchHintKey(two, "1", "!"); ok || p != "" {
+		t.Fatalf("bad second key: got %q %v", p, ok)
 	}
 }

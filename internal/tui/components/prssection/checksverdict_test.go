@@ -86,7 +86,7 @@ func TestSettingAVerdictRepaintsTheRowOnlyWhenItChangesWhatIsShown(t *testing.T)
 	require.True(t, m.SetChecksVerdict(url, checks.CommitStateSuccess, commit(2), time.Now()),
 		"a non-required-only failure turns the row from red to green")
 	require.Equal(t, checks.CommitStateSuccess, m.Prs[0].CIState())
-	require.Contains(t, m.Table.Rows[0][ciColumn(t, m)], constants.SuccessIcon)
+	require.Contains(t, m.Table.Rows[0][ciColumn(t, m)], constants.ApprovedIcon)
 
 	require.False(t, m.SetChecksVerdict(url, checks.CommitStateSuccess, commit(2), time.Now()), "same verdict again")
 
@@ -102,7 +102,7 @@ func TestSettingAVerdictRepaintsTheRowOnlyWhenItChangesWhatIsShown(t *testing.T)
 func ciColumn(t *testing.T, m *Model) int {
 	t.Helper()
 	for j, cell := range m.Table.Rows[0] {
-		if strings.Contains(cell, constants.SuccessIcon) || strings.Contains(cell, constants.FailureIcon) {
+		if strings.Contains(cell, constants.ApprovedIcon) || strings.Contains(cell, constants.FailureIcon) {
 			return j
 		}
 	}
@@ -130,4 +130,117 @@ func TestVerdictSurvivesARefreshOfTheList(t *testing.T) {
 	m.LastFetchTaskId = "refresh2"
 	_, _ = m.Update(SectionPullRequestsFetchedMsg{Prs: []prrow.Data{pushed, listRow(t, 3, "SUCCESS")}, TotalCount: 2, TaskId: "refresh2"})
 	require.Equal(t, checks.CommitStateFailure, m.Prs[0].CIState())
+}
+
+// openRow is a list row for an open PR the list says is approved, with passing checks.
+func openRow(t *testing.T, number int, rollup string) prrow.Data {
+	t.Helper()
+	d := listRow(t, number, rollup)
+	d.Primary.State = "OPEN"
+	d.Primary.ReviewDecision = "APPROVED"
+	d.Primary.MergeStateStatus = "BLOCKED" // the bulk list says this about PRs GitHub later calls CLEAN
+	return d
+}
+
+func mergeCell(t *testing.T, m *Model, row int) string {
+	t.Helper()
+	for j, col := range m.Table.Columns {
+		if col.Title == constants.MergeColumnIcon {
+			return m.Table.Rows[row][j]
+		}
+	}
+	t.Fatal("no merge column")
+	return ""
+}
+
+func TestPRsThatMightBeReadyAreLookedInto(t *testing.T) {
+	draft := openRow(t, 5, "SUCCESS")
+	draft.Primary.IsDraft = true
+	needsReview := openRow(t, 6, "SUCCESS")
+	needsReview.Primary.ReviewDecision = "REVIEW_REQUIRED"
+	pending := openRow(t, 7, "PENDING")
+	merged := openRow(t, 8, "SUCCESS")
+	merged.Primary.State = "MERGED"
+	m := sectionWith(t, openRow(t, 1, "SUCCESS"), openRow(t, 2, "FAILURE"), draft, needsReview, pending, merged)
+
+	require.Equal(t,
+		[]string{"https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"},
+		m.ChecksVerdictTargets(time.Now(), time.Minute, 10),
+		"a draft, a PR needing review, running checks and a merged PR cannot be ready")
+}
+
+func TestMergeColumnShowsReadyOnlyOnceLookedInto(t *testing.T) {
+	now := time.Now()
+	m := sectionWith(t, openRow(t, 1, "SUCCESS"))
+	url := "https://github.com/o/r/pull/1"
+
+	require.NotContains(t, mergeCell(t, m, 0), constants.SuccessIcon, "not ready until its own data says so")
+	require.False(t, m.SetReadiness(url, prrow.ReadinessUnknown, commit(1), now), "nothing to repaint")
+
+	require.True(t, m.SetReadiness(url, prrow.ReadinessReady, commit(1), now))
+	require.Contains(t, mergeCell(t, m, 0), constants.SuccessIcon)
+
+	require.Empty(t, m.ChecksVerdictTargets(now.Add(5*time.Second), time.Minute, 10), "fresh")
+	require.Len(t, m.ChecksVerdictTargets(now.Add(2*time.Minute), time.Minute, 10), 1, "looked at again after the ttl")
+}
+
+func TestReadyIsWithdrawnWhenTheListSeesOtherwise(t *testing.T) {
+	now := time.Now()
+	for name, change := range map[string]func(d *prrow.Data){
+		"changes requested": func(d *prrow.Data) { d.Primary.ReviewDecision = "CHANGES_REQUESTED" },
+		"checks start again": func(d *prrow.Data) {
+			d.Primary.Commits.Nodes[0].Commit.StatusCheckRollup.State = "PENDING"
+		},
+		"a conflict":      func(d *prrow.Data) { d.Primary.Mergeable = "CONFLICTING" },
+		"back to a draft": func(d *prrow.Data) { d.Primary.IsDraft = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := sectionWith(t, openRow(t, 1, "SUCCESS"))
+			m.SetReadiness("https://github.com/o/r/pull/1", prrow.ReadinessReady, commit(1), now)
+			change(&m.Prs[0])
+			m.Table.SetRows(m.BuildRows())
+			require.NotContains(t, mergeCell(t, m, 0), constants.SuccessIcon)
+		})
+	}
+}
+
+func TestReadinessAndConflictsShowWithoutLookingIn(t *testing.T) {
+	d := openRow(t, 1, "SUCCESS")
+	d.Primary.Mergeable = "CONFLICTING"
+	m := sectionWith(t, d)
+	require.Contains(t, mergeCell(t, m, 0), constants.BlockedIcon)
+}
+
+func TestReadinessSurvivesARefreshOfTheList(t *testing.T) {
+	m := sectionWith(t, openRow(t, 1, "SUCCESS"))
+	m.SetReadiness("https://github.com/o/r/pull/1", prrow.ReadinessReady, commit(1), time.Now())
+	m.LastFetchTaskId = "refresh"
+	m.PageInfo = nil
+	_, _ = m.Update(SectionPullRequestsFetchedMsg{Prs: []prrow.Data{openRow(t, 1, "SUCCESS")}, TotalCount: 1, TaskId: "refresh"})
+	require.Contains(t, mergeCell(t, m, 0), constants.SuccessIcon)
+}
+
+func TestMergeColumnShowsARobotWhenOnlyABotApproved(t *testing.T) {
+	var bot data.Review
+	bot.Author.Login = "github-actions"
+	bot.AuthorActor.Typename = "Bot"
+	bot.State = "APPROVED"
+	var person data.Review
+	person.Author.Login = "alice"
+	person.State = "APPROVED"
+
+	botOnly := openRow(t, 1, "SUCCESS")
+	botOnly.Primary.LatestOpinionatedReviews.Nodes = []data.Review{bot}
+	withPerson := openRow(t, 2, "SUCCESS")
+	withPerson.Primary.LatestOpinionatedReviews.Nodes = []data.Review{bot, person}
+
+	m := sectionWith(t, botOnly, withPerson)
+	now := time.Now()
+	m.SetReadiness("https://github.com/o/r/pull/1", prrow.ReadinessReady, commit(1), now)
+	m.SetReadiness("https://github.com/o/r/pull/2", prrow.ReadinessReady, commit(2), now)
+
+	require.Contains(t, mergeCell(t, m, 0), constants.BotIcon)
+	require.NotContains(t, mergeCell(t, m, 0), constants.SuccessIcon)
+	require.Contains(t, mergeCell(t, m, 1), constants.SuccessIcon)
+	require.NotContains(t, mergeCell(t, m, 1), constants.BotIcon)
 }

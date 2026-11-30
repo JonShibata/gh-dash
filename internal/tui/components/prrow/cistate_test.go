@@ -2,6 +2,7 @@ package prrow
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"charm.land/lipgloss/v2"
@@ -74,7 +75,7 @@ func TestListShowsGreenCheckForNonRequiredFailures(t *testing.T) {
 	pending := render(Data{Primary: listPR(t, commit, "FAILURE")})
 	require.Contains(t, pending, constants.EmptyIcon, "a failing rollup is neutral until its verdict is in")
 	require.NotContains(t, pending, constants.FailureIcon)
-	require.NotContains(t, pending, constants.SuccessIcon)
+	require.NotContains(t, pending, constants.ApprovedIcon)
 
 	red := render(Data{
 		Primary:             listPR(t, commit, "FAILURE"),
@@ -96,7 +97,90 @@ func TestListShowsGreenCheckForNonRequiredFailures(t *testing.T) {
 		ChecksVerdict:       checks.CommitStateSuccess,
 		ChecksVerdictCommit: commit,
 	})
-	require.Contains(t, green, constants.SuccessIcon)
+	require.Contains(t, green, constants.ApprovedIcon)
 	require.NotContains(t, green, constants.FailureIcon)
 	require.NotEqual(t, red, green)
+}
+
+func reviewedPR(t *testing.T, decision string, reviews ...string) Data {
+	t.Helper()
+	p := listPR(t, "https://github.com/o/r/commit/aaa", "SUCCESS")
+	p.ReviewDecision = decision
+	p.HeadRefOid = "head"
+	for _, r := range reviews { // "login:Type:STATE" or "login:Type:STATE@commit"
+		r, commit, _ := strings.Cut(r, "@")
+		parts := strings.SplitN(r, ":", 3)
+		var rev data.Review
+		rev.Author.Login = parts[0]
+		rev.AuthorActor.Typename = parts[1]
+		rev.State = parts[2]
+		rev.Commit.Oid = commit
+		p.LatestOpinionatedReviews.Nodes = append(p.LatestOpinionatedReviews.Nodes, rev)
+	}
+	return Data{Primary: p}
+}
+
+func TestReviewColumnSaysWhenOnlyABotReviewed(t *testing.T) {
+	cfg, err := config.ParseConfig(config.Location{
+		ConfigFlag:       "../../../config/testdata/test-config.yml",
+		SkipGlobalConfig: true,
+	})
+	require.NoError(t, err)
+	ctx := &context.ProgramContext{Config: &cfg}
+	ctx.Theme = theme.ParseTheme(ctx.Config)
+	ctx.Styles = context.InitStyles(ctx.Theme)
+	render := func(d Data) string {
+		pr := &PullRequest{Ctx: ctx, Data: &d}
+		return pr.renderReviewStatus()
+	}
+
+	person := render(reviewedPR(t, "APPROVED", "alice:User:APPROVED"))
+	require.Contains(t, person, constants.ApprovedIcon)
+
+	bot := render(reviewedPR(t, "APPROVED", "github-actions:Bot:APPROVED"))
+	require.Contains(t, bot, constants.BotIcon)
+	require.NotContains(t, bot, constants.ApprovedIcon)
+
+	both := render(reviewedPR(t, "APPROVED", "github-actions:Bot:APPROVED", "alice:User:APPROVED"))
+	require.Contains(t, both, constants.ApprovedIcon, "a person's approval counts as one")
+	require.NotContains(t, both, constants.BotIcon)
+
+	unknown := render(reviewedPR(t, "APPROVED"))
+	require.Contains(t, unknown, constants.ApprovedIcon, "who approved is not known: no claim it was a bot")
+
+	botCR := render(reviewedPR(t, "CHANGES_REQUESTED", "github-actions:Bot:CHANGES_REQUESTED"))
+	require.Contains(t, botCR, constants.BotIcon)
+	personCR := render(reviewedPR(t, "CHANGES_REQUESTED", "bob:User:CHANGES_REQUESTED", "github-actions:Bot:CHANGES_REQUESTED"))
+	require.Contains(t, personCR, constants.ChangesRequestedIcon)
+}
+
+func TestAStaleBotApprovalIsNoApproval(t *testing.T) {
+	cfg, err := config.ParseConfig(config.Location{
+		ConfigFlag:       "../../../config/testdata/test-config.yml",
+		SkipGlobalConfig: true,
+	})
+	require.NoError(t, err)
+	ctx := &context.ProgramContext{Config: &cfg}
+	ctx.Theme = theme.ParseTheme(ctx.Config)
+	ctx.Styles = context.InitStyles(ctx.Theme)
+	render := func(d Data) string {
+		pr := &PullRequest{Ctx: ctx, Data: &d}
+		return pr.renderReviewStatus()
+	}
+
+	current := render(reviewedPR(t, "APPROVED", "github-actions:Bot:APPROVED@head"))
+	require.Contains(t, current, constants.BotIcon, "approved the code that is there")
+
+	// GitHub still calls the PR approved after a push; the list should not.
+	stale := render(reviewedPR(t, "APPROVED", "github-actions:Bot:APPROVED@old"))
+	require.NotContains(t, stale, constants.BotIcon)
+	require.NotContains(t, stale, constants.ApprovedIcon)
+	require.Contains(t, stale, ctx.Styles.Common.WaitingGlyph, "back to waiting for a review")
+
+	// A person's approval stands, as GitHub keeps it.
+	person := render(reviewedPR(t, "APPROVED", "alice:User:APPROVED@old", "github-actions:Bot:APPROVED@old"))
+	require.Contains(t, person, constants.ApprovedIcon)
+
+	unknown := render(reviewedPR(t, "APPROVED", "github-actions:Bot:APPROVED"))
+	require.Contains(t, unknown, constants.BotIcon, "no commit recorded: not called stale")
 }

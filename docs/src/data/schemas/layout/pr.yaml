@@ -31,6 +31,7 @@ schematize:
       1. [sref:`labels`] with a width of 22 columns, hidden by default.
       1. [sref:`reviewStatus`] with a width of 3 columns.
       1. [sref:`ci`] with a width of 3 columns.
+      1. [sref:`merge`] with a width of 3 columns.
       1. [sref:`lines`] with a width of 16 columns.
 
       ```alert
@@ -52,6 +53,7 @@ schematize:
       [sref:`labels`]:       layout.pr.labels
       [sref:`reviewStatus`]: layout.pr.reviewStatus
       [sref:`ci`]:           layout.pr.ci
+      [sref:`merge`]:        layout.pr.merge
       [sref:`lines`]:        layout.pr.lines
 default:
   updatedAt:
@@ -250,6 +252,9 @@ properties:
           the value of [sref:`theme.colors.text.primary`].
         - When the PR has requested changes, the icon is ![styled:`󰌑`](. "warning-text") and the
           color is the value of [sref:`theme.colors.text.warning`].
+        - When the only approvals, or the only requests for changes, come from bots such as
+          `github-actions`, the icon is ![styled:`󰚩`]() in the same color, so a bot's
+          review isn't mistaken for a person's.
 
         The heading for this column is ![styled:`󰯢`]().
 
@@ -271,8 +276,9 @@ properties:
 
         - When the checks haven't finished running, the icon is ![styled:``](. "faint-text") and
           the color is the value of [sref:`theme.colors.text.faint`].
-        - When the checks have all passed, the icon is ![styled:``](. "success-text") and the
-          color is the value of [sref:`theme.colors.text.success`].
+        - When the checks have all passed, the icon is ![styled:`󰄬`](. "success-text") and the
+          color is the value of [sref:`theme.colors.text.success`]. A failure of only checks
+          that are not required counts as passing.
         - When at least one check failed, the icon is ![styled:`󰅙`](. "warning-text") and the
           color is the value of [sref:`theme.colors.text.warning`].
 
@@ -281,6 +287,34 @@ properties:
         [sref:`theme.colors.text.faint`]:   theme.colors.text.faint
         [sref:`theme.colors.text.success`]: theme.colors.text.success
         [sref:`theme.colors.text.warning`]: theme.colors.text.warning
+  merge:
+    title: PR Merge Column
+    description: Defines options for the merge column in a PR section.
+    type: object
+    oneOf:
+      - $ref: ./options.yaml
+    schematize:
+      weight: 11
+      skip_schema_render: true
+      format: yaml
+      details: |
+        This column displays whether an open PR can be merged as an icon. The check in a circle
+        is reserved for this column, so it never means only that checks passed:
+
+        - When the PR is ready to merge, the icon is ![styled:``](. "success-text") and the
+          color is the value of [sref:`theme.colors.text.success`]. When the only approvals are
+          from bots, such as `github-actions`, the icon is ![styled:`󰚩`]() in the same color.
+        - When the PR has merge conflicts, the icon is ![styled:``](. "error-text").
+        - When the PR is behind its base branch, the icon is ![styled:`󰇮`](. "warning-text").
+        - Otherwise, including while the PR has not been checked yet, the icon is a neutral
+          hollow circle in the value of [sref:`theme.colors.text.faint`].
+
+        The heading for this column is ![styled:`󰘬`]().
+
+        [sref:`theme.colors.text.faint`]:   theme.colors.text.faint
+        [sref:`theme.colors.text.success`]: theme.colors.text.success
+    default:
+      width: 3
   lines:
     title: PR Lines Column
     description: Defines options for the lines column in a PR section.

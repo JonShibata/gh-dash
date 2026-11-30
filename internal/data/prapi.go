@@ -51,8 +51,11 @@ type EnrichedPullRequestData struct {
 	Additions        int
 	Deletions        int
 	HeadRefName      string
-	BaseRefName      string
-	HeadRepository   struct {
+	// HeadRefOid is the PR's newest commit. A review of another commit is of code
+	// that has since been pushed over.
+	HeadRefOid     string
+	BaseRefName    string
+	HeadRepository struct {
 		Name string
 	}
 	HeadRef struct {
@@ -129,6 +132,7 @@ type PullRequestData struct {
 	Additions         int
 	Deletions         int
 	HeadRefName       string
+	HeadRefOid        string
 	BaseRefName       string
 	HeadRepository    struct {
 		Name string
@@ -424,12 +428,55 @@ type Review struct {
 	Author struct {
 		Login string
 	}
+	// AuthorActor is the author again, for the kind of account it is. Aliased so that
+	// Author keeps its shape; "Bot" is an automation such as github-actions.
+	AuthorActor struct {
+		Typename string `graphql:"__typename"`
+	} `graphql:"authorActor: author"`
+	// Commit is the commit the review was left on.
+	Commit struct {
+		Oid string
+	}
 	// DatabaseId is the REST id behind the `#pullrequestreview-<id>` anchor.
 	DatabaseId int
 	Body       string
 	State      string
 	UpdatedAt  time.Time
 	CreatedAt  time.Time
+}
+
+// IsBot reports whether the review was left by a bot account, such as github-actions,
+// rather than a person.
+func (r Review) IsBot() bool {
+	return r.AuthorActor.Typename == "Bot"
+}
+
+// IsStaleFor reports whether the review was left on a commit other than head, so
+// on code that has since been pushed over. Unknown commits are not stale.
+func (r Review) IsStaleFor(head string) bool {
+	return head != "" && r.Commit.Oid != "" && r.Commit.Oid != head
+}
+
+// ApprovalCounts splits the approvals among reviews, one per author as in
+// latestOpinionatedReviews, into those from people and those from bots. A bot's
+// approval of an earlier commit than head is counted apart, as staleBots: bots such
+// as github-actions approve again on every push, so one of an old commit is not an
+// approval of what is there now. A person's is kept, as GitHub keeps it.
+func ApprovalCounts(reviews []Review, head string) (people, bots, staleBots int) {
+	for _, r := range reviews {
+		if r.State != "APPROVED" {
+			continue
+		}
+		switch {
+		case !r.IsBot():
+			people++
+		case r.IsStaleFor(head):
+			staleBots++
+		default:
+			bots++
+		}
+	}
+	return people, bots, staleBots
 }
 
 type Reviews struct {

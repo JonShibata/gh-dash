@@ -91,7 +91,7 @@ func (b *Branch) renderCiStatus() string {
 	ciCellStyle := b.getTextStyle()
 	if accStatus == "SUCCESS" {
 		ciCellStyle = ciCellStyle.Foreground(b.Ctx.Theme.SuccessText)
-		return ciCellStyle.Render(constants.SuccessIcon)
+		return ciCellStyle.Render(constants.ApprovedIcon)
 	}
 
 	if accStatus == "PENDING" {

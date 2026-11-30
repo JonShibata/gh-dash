@@ -64,10 +64,19 @@ func (pr *PullRequest) renderReviewStatus() string {
 		return "-"
 	}
 	reviewCellStyle := pr.getTextStyle()
+	// A robot instead of the check or the cross says the review is a bot's, such as
+	// github-actions', so it is not taken for a person's.
 	if pr.Data.Primary.ReviewDecision == "APPROVED" {
 		reviewCellStyle = reviewCellStyle.Foreground(
 			pr.Ctx.Theme.SuccessText,
 		)
+		if pr.Data.ApprovedByBotsOnly() {
+			return reviewCellStyle.Render(constants.BotIcon)
+		}
+		if pr.Data.ApprovalIsStale() {
+			// A bot approved code that has since been pushed over: back to awaiting a review.
+			return pr.getTextStyle().Render(pr.Ctx.Styles.Common.WaitingGlyph)
+		}
 		return reviewCellStyle.Render(constants.ApprovedIcon)
 	}
 
@@ -75,6 +84,9 @@ func (pr *PullRequest) renderReviewStatus() string {
 		reviewCellStyle = reviewCellStyle.Foreground(
 			pr.Ctx.Theme.ErrorText,
 		)
+		if pr.Data.ChangesRequestedByBotsOnly() {
+			return reviewCellStyle.Render(constants.BotIcon)
+		}
 		return reviewCellStyle.Render(constants.ChangesRequestedIcon)
 	}
 
@@ -145,7 +157,7 @@ func (pr *PullRequest) renderCiStatus() string {
 	switch accStatus {
 	case checks.CommitStateSuccess:
 		ciCellStyle = ciCellStyle.Foreground(pr.Ctx.Theme.SuccessText)
-		return ciCellStyle.Render(constants.SuccessIcon)
+		return ciCellStyle.Render(constants.ApprovedIcon)
 	case checks.CommitStateExpected, checks.CommitStatePending:
 		return ciCellStyle.Render(pr.Ctx.Styles.Common.WaitingGlyph)
 	case checks.CommitStateError, checks.CommitStateFailure:
@@ -155,6 +167,32 @@ func (pr *PullRequest) renderCiStatus() string {
 		ciCellStyle = ciCellStyle.Foreground(pr.Ctx.Theme.FaintText)
 		return ciCellStyle.Render(constants.EmptyIcon)
 	}
+}
+
+// renderMergeStatus is the merge column: a check in a circle only for a PR
+// known to be ready to merge, and nothing but a neutral mark for one that
+// is not, or not known to be yet.
+func (pr *PullRequest) renderMergeStatus() string {
+	if pr.Data.Primary == nil {
+		return "-"
+	}
+	style := pr.getTextStyle()
+	switch pr.Data.MergeReadiness() {
+	case ReadinessReady:
+		icon := constants.SuccessIcon
+		if pr.Data.ApprovedByBotsOnly() {
+			icon = constants.BotIcon // no person has signed off
+		}
+		return style.Foreground(pr.Ctx.Theme.SuccessText).Render(icon)
+	case ReadinessConflicts:
+		return style.Foreground(pr.Ctx.Theme.ErrorText).Render(constants.BlockedIcon)
+	case ReadinessBehind:
+		return style.Foreground(pr.Ctx.Theme.WarningText).Render(constants.BehindIcon)
+	}
+	if pr.Data.Primary.State != "OPEN" {
+		return style.Foreground(pr.Ctx.Theme.FaintText).Render("-")
+	}
+	return style.Foreground(pr.Ctx.Theme.FaintText).Render(constants.EmptyIcon)
 }
 
 func (pr *PullRequest) RenderLines(isSelected bool) string {
@@ -448,6 +486,7 @@ func (pr *PullRequest) ToTableRow(isSelected bool) table.Row {
 			pr.renderNumComments(),
 			pr.renderReviewStatus(),
 			pr.renderCiStatus(),
+			pr.renderMergeStatus(),
 			pr.RenderLines(isSelected),
 			pr.renderUpdateAt(),
 			pr.renderCreatedAt(),
@@ -465,6 +504,7 @@ func (pr *PullRequest) ToTableRow(isSelected bool) table.Row {
 		pr.renderNumComments(),
 		pr.renderReviewStatus(),
 		pr.renderCiStatus(),
+		pr.renderMergeStatus(),
 		pr.RenderLines(isSelected),
 		pr.renderUpdateAt(),
 		pr.renderCreatedAt(),

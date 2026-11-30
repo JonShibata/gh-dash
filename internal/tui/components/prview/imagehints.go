@@ -297,3 +297,40 @@ func ViewImageProcess(path string) (*exec.Cmd, error) {
 	cmd.Stderr = os.Stderr
 	return cmd, nil
 }
+
+// ImageHint is the exported name of imageHint, for the standalone markdown viewer.
+type ImageHint = imageHint
+
+// ExtractImages is the exported extractImages.
+func ExtractImages(bodies []string) []ImageHint { return extractImages(bodies) }
+
+// RewriteBodyWithHints is the exported rewriteBodyWithHints.
+func RewriteBodyWithHints(body string, urlToHint map[string]string) string {
+	return rewriteBodyWithHints(body, urlToHint)
+}
+
+// MatchHintKey advances the hint key state machine by one key.
+//   - consumed with a target: the key completed a hint.
+//   - consumed without a target: the key began a 2-char hint; keep newPending.
+//   - not consumed: the key is not a hint, newPending is empty.
+func MatchHintKey(
+	hints []ImageHint, pending, key string,
+) (newPending string, consumed bool, target *ImageHint) {
+	if len(hints) == 0 || key == "" {
+		return pending, false, nil
+	}
+	candidate := pending + key
+	for i := range hints {
+		if hints[i].Label == candidate {
+			return "", true, &hints[i]
+		}
+	}
+	if pending == "" {
+		for i := range hints {
+			if len(hints[i].Label) > 1 && strings.HasPrefix(hints[i].Label, candidate) {
+				return candidate, true, nil
+			}
+		}
+	}
+	return "", false, nil
+}

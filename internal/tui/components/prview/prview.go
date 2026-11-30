@@ -472,6 +472,15 @@ func (m *Model) reviewerSources() (reviewRequests []data.ReviewRequestNode, revi
 	return nil, nil, nil, nil
 }
 
+// reviewIcon is the icon for an approving or change-requesting review: a robot
+// instead of icon when a bot left it, so it is not taken for a person's.
+func reviewIcon(icon string, isBot bool) string {
+	if isBot {
+		return constants.BotIcon
+	}
+	return icon
+}
+
 func (m *Model) renderRequestedReviewers() string {
 	// latestReviews is one node per author (so no reviewer is truncated out
 	// of the fetch window by a chatty peer); latestOpinionatedReviews is the
@@ -483,13 +492,29 @@ func (m *Model) renderRequestedReviewers() string {
 	}
 
 	reviewStates := make(map[string]string)
+	botReviewers := make(map[string]bool)
+	head := m.pr.Data.HeadOid()
 	for _, review := range reviews {
+		if review.State == "APPROVED" && review.IsBot() && review.IsStaleFor(head) {
+			continue
+		}
 		reviewStates[review.Author.Login] = review.State
+		if review.IsBot() {
+			botReviewers[review.Author.Login] = true
+		}
 	}
 	// Opinionated reviews win: an APPROVED/CHANGES_REQUESTED must not be
 	// masked by a later COMMENTED review from the same author.
 	for _, review := range opinionatedReviews {
+		// A bot's approval of an earlier commit is not one of the code that is there now.
+		if review.State == "APPROVED" && review.IsBot() && review.IsStaleFor(head) {
+			delete(reviewStates, review.Author.Login)
+			continue
+		}
 		reviewStates[review.Author.Login] = review.State
+		if review.IsBot() {
+			botReviewers[review.Author.Login] = true
+		}
 	}
 
 	reviewerItems := make([]reviewerItem, 0)
@@ -518,9 +543,9 @@ func (m *Model) renderRequestedReviewers() string {
 		stateIcon := ""
 		switch reviewStates[displayName] {
 		case "APPROVED":
-			stateIcon = successStyle.Render(constants.ApprovedIcon)
+			stateIcon = successStyle.Render(reviewIcon(constants.ApprovedIcon, botReviewers[displayName]))
 		case "CHANGES_REQUESTED":
-			stateIcon = errorStyle.Render(constants.ChangesRequestedIcon)
+			stateIcon = errorStyle.Render(reviewIcon(constants.ChangesRequestedIcon, botReviewers[displayName]))
 		case "COMMENTED":
 			stateIcon = m.ctx.Styles.Common.CommentGlyph
 		default: // "", PENDING, DISMISSED, or not yet reviewed
@@ -576,9 +601,9 @@ func (m *Model) renderRequestedReviewers() string {
 		var stateIcon string
 		switch state {
 		case "APPROVED":
-			stateIcon = successStyle.Render(constants.ApprovedIcon)
+			stateIcon = successStyle.Render(reviewIcon(constants.ApprovedIcon, botReviewers[login]))
 		case "CHANGES_REQUESTED":
-			stateIcon = errorStyle.Render(constants.ChangesRequestedIcon)
+			stateIcon = errorStyle.Render(reviewIcon(constants.ChangesRequestedIcon, botReviewers[login]))
 		default: // COMMENTED, DISMISSED, or any other submitted state
 			stateIcon = m.ctx.Styles.Common.CommentGlyph
 		}
@@ -663,18 +688,93 @@ func (m *Model) renderAuthor() string {
 		authorAssociation = "unknown role"
 	}
 	time := lipgloss.NewStyle().Render(utils.TimeElapsed(m.pr.Data.Primary.CreatedAt))
-	return lipgloss.JoinHorizontal(lipgloss.Top,
+	faint := lipgloss.NewStyle().Foreground(m.ctx.Theme.FaintText)
+	by := lipgloss.JoinHorizontal(lipgloss.Top,
 		" by ",
 		lipgloss.NewStyle().Foreground(m.ctx.Theme.PrimaryText).Render(
 			lipgloss.NewStyle().Bold(true).Render("@"+m.pr.Data.Primary.Author.Login)),
-		lipgloss.NewStyle().Foreground(m.ctx.Theme.FaintText).Render(
-			lipgloss.JoinHorizontal(lipgloss.Top, " ⋅ ", time, " ago", " ⋅ ")),
-		lipgloss.NewStyle().Foreground(m.ctx.Theme.FaintText).Render(
-			lipgloss.JoinHorizontal(lipgloss.Top, data.GetAuthorRoleIcon(m.pr.Data.Primary.AuthorAssociation,
-				m.ctx.Theme),
-				" ", lipgloss.NewStyle().Foreground(m.ctx.Theme.FaintText).Render(strings.ToLower(authorAssociation))),
-		),
 	)
+	age := faint.Render(lipgloss.JoinHorizontal(lipgloss.Top, " ⋅ ", time, " ago"))
+	role := faint.Render(lipgloss.JoinHorizontal(lipgloss.Top, " ⋅ ",
+		data.GetAuthorRoleIcon(m.pr.Data.Primary.AuthorAssociation, m.ctx.Theme),
+		" ", faint.Render(strings.ToLower(authorAssociation))))
+
+	badge := m.renderMergeBadge()
+	if badge == "" {
+		return lipgloss.JoinHorizontal(lipgloss.Top, by, age, role)
+	}
+
+	// The status and the count of unresolved threads are what matter here, so
+	// the author's details give way to them when the line is too narrow: the
+	// role first, then the age, then the count shrinks to a bare number, and
+	// last the author goes before either of them does.
+	sep := faint.Render(" ⋅ ")
+	withChip := func(chip string) string {
+		if chip == "" {
+			return badge
+		}
+		return chip + sep + badge
+	}
+	full, short := m.renderUnresolvedChip()
+	type option struct{ left, right string }
+	options := []option{
+		{lipgloss.JoinHorizontal(lipgloss.Top, by, age, role), withChip(full)},
+		{lipgloss.JoinHorizontal(lipgloss.Top, by, age), withChip(full)},
+		{by, withChip(full)},
+	}
+	if short != "" {
+		options = append(options, option{by, withChip(short)})
+	}
+	for _, o := range options {
+		gap := m.width - lipgloss.Width(o.left) - lipgloss.Width(o.right) - 1
+		if gap >= 2 {
+			return o.left + strings.Repeat(" ", gap) + o.right + " "
+		}
+	}
+	if right := withChip(short); short != "" && lipgloss.Width(right)+1 <= m.width {
+		return " " + right
+	}
+	return " " + badge
+}
+
+// renderUnresolvedChip is the count of unresolved review threads for the header,
+// in a long form and a short one. Empty when there are none, or when the PR is
+// not open, where they no longer matter.
+func (m *Model) renderUnresolvedChip() (full, short string) {
+	if !m.hasData() || m.pr.Data.Primary.State != "OPEN" {
+		return "", ""
+	}
+	n := m.pr.Data.UnresolvedThreads()
+	if n == 0 {
+		return "", ""
+	}
+	red := lipgloss.NewStyle().Foreground(m.ctx.Theme.ErrorText)
+	return red.Render(fmt.Sprintf("%s %d unresolved", constants.CommentIcon, n)),
+		red.Render(fmt.Sprintf("%s %d", constants.CommentIcon, n))
+}
+
+// renderMergeBadge is the merge status for the header, so it is visible on
+// every tab without scrolling to the box at the bottom of Overview. Only an
+// open PR has one: merged and closed ones say so in their state pill.
+func (m *Model) renderMergeBadge() string {
+	if !m.hasData() || m.pr.Data.Primary.State != "OPEN" {
+		return ""
+	}
+	label, kind := mergeBadge(m.mergeInputs())
+	var icon string
+	var fg color.Color
+	switch kind {
+	case mergeReady:
+		icon, fg = m.readyGlyph(), m.ctx.Theme.SuccessText
+	case mergeBlocked:
+		icon, fg = m.ctx.Styles.Common.FailureGlyph, m.ctx.Theme.ErrorText
+	case mergeDraft:
+		icon, fg = m.ctx.Styles.Common.DraftGlyph, m.ctx.Theme.FaintText
+	default:
+		icon, fg = m.ctx.Styles.Common.WaitingGlyph, m.ctx.Theme.FaintText
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, icon, " ",
+		lipgloss.NewStyle().Foreground(fg).Render(label))
 }
 
 func (m *Model) renderSummary() string {
@@ -1200,29 +1300,9 @@ func (m *Model) RebuildImageHints() {
 //   - consumed=false             → key isn't a hint; caller falls
 //     through to existing handlers.
 func (m *Model) HandleImageHintKey(s string) (bool, *imageHint) {
-	if len(m.imageHints) == 0 || s == "" {
-		return false, nil
-	}
-	candidate := m.pendingImageHint + s
-	for i := range m.imageHints {
-		if m.imageHints[i].Label == candidate {
-			m.pendingImageHint = ""
-			return true, &m.imageHints[i]
-		}
-	}
-	if m.pendingImageHint == "" {
-		for i := range m.imageHints {
-			if len(m.imageHints[i].Label) > 1 && strings.HasPrefix(m.imageHints[i].Label, candidate) {
-				m.pendingImageHint = candidate
-				return true, nil
-			}
-		}
-		return false, nil
-	}
-	// Pending was set but no hint matched — abandon the prefix and let
-	// the original key fall through to normal handlers.
-	m.pendingImageHint = ""
-	return false, nil
+	pending, consumed, target := MatchHintKey(m.imageHints, m.pendingImageHint, s)
+	m.pendingImageHint = pending
+	return consumed, target
 }
 
 // injectHints rewrites a markdown body so that recognised images get a

@@ -99,6 +99,28 @@ func ChecksVerdict(d *prrow.Data) (state ghchecks.CommitState, commitUrl string,
 	return ghchecks.CommitStatePending, commitUrl, true
 }
 
+// MergeReadiness is whether a PR can be merged as the Overview's merge box and
+// header badge judge it, from the PR's own data. It also returns the URL of the
+// commit it is for. ok is false until the PR is enriched.
+func MergeReadiness(d *prrow.Data) (r prrow.Readiness, commitUrl string, ok bool) {
+	if d == nil || d.Primary == nil || !d.IsEnriched || len(d.Enriched.Commits.Nodes) == 0 {
+		return prrow.ReadinessUnknown, "", false
+	}
+	m := Model{pr: &prrow.PullRequest{Data: d}}
+	in := m.mergeInputs()
+	commitUrl = string(d.Enriched.Commits.Nodes[0].Commit.CommitUrl)
+	_, kind := mergeBadge(in)
+	switch {
+	case kind == mergeReady:
+		return prrow.ReadinessReady, commitUrl, true
+	case in.conflict || in.conflictParent != 0:
+		return prrow.ReadinessConflicts, commitUrl, true
+	case in.state == "BEHIND":
+		return prrow.ReadinessBehind, commitUrl, true
+	}
+	return prrow.ReadinessUnknown, commitUrl, true
+}
+
 func (m *Model) viewChecksStatus() (string, checkSectionStatus) {
 	checks := ""
 
@@ -129,7 +151,7 @@ func (m *Model) viewChecksStatus() (string, checkSectionStatus) {
 		title = "Some checks haven’t completed yet"
 		status = statusWaiting
 	} else if stats.succeeded > 0 || stats.failedOptional > 0 {
-		icon = m.ctx.Styles.Common.SuccessGlyph
+		icon = m.ctx.Styles.Common.CheckGlyph
 		title = "All checks have passed"
 		if stats.failedOptional > 0 {
 			title = "All required checks have passed"
@@ -227,7 +249,7 @@ func blockedReason(in mergeInputs) string {
 	return "Blocked by repository rules"
 }
 
-func (m *Model) viewMergeStatus() (string, checkSectionStatus) {
+func (m *Model) mergeInputs() mergeInputs {
 	d := m.pr.Data
 	in := mergeInputs{
 		state:          d.MergeState(),
@@ -240,13 +262,54 @@ func (m *Model) viewMergeStatus() (string, checkSectionStatus) {
 	if d.IsEnriched {
 		in.checks = m.getChecksStats()
 	}
+	return in
+}
+
+// mergeBadge is the one-line form of the merge box for the header: a short
+// label and its kind. The label is the box's own wording, shortened.
+func mergeBadge(in mergeInputs) (string, mergeKind) {
+	// Until the PR's own data is in, merge state and checks come from the bulk
+	// list, which GitHub fills in loosely: it can say ready for a PR that is
+	// not, or blocked for one that is. A draft is a plain fact either way.
+	if !in.enriched && !in.isDraft {
+		return "Checking merge status", mergeWaiting
+	}
 	title, subtitle, kind := mergeHeadline(in)
+	switch {
+	case in.conflict:
+		return "Conflicts", kind
+	case in.conflictParent != 0:
+		return fmt.Sprintf("Conflicts in #%d", in.conflictParent), kind
+	case kind == mergeReady:
+		return title, kind
+	case kind == mergeDraft:
+		return "Draft", kind
+	case in.state == "BEHIND":
+		return "Out of date", kind
+	case kind == mergeBlocked:
+		return subtitle, kind
+	}
+	return "Checking merge status", kind
+}
+
+// readyGlyph is the icon for a PR that is ready to merge: the check in a circle, or a
+// green robot when the only approvals are bots', so the status does not suggest a person
+// signed off.
+func (m *Model) readyGlyph() string {
+	if m.pr.Data.ApprovedByBotsOnly() {
+		return m.ctx.Styles.Common.BotGlyph
+	}
+	return m.ctx.Styles.Common.SuccessGlyph
+}
+
+func (m *Model) viewMergeStatus() (string, checkSectionStatus) {
+	title, subtitle, kind := mergeHeadline(m.mergeInputs())
 
 	var icon string
 	var status checkSectionStatus
 	switch kind {
 	case mergeReady:
-		icon, status = m.ctx.Styles.Common.SuccessGlyph, statusSuccess
+		icon, status = m.readyGlyph(), statusSuccess
 	case mergeBlocked:
 		icon, status = m.ctx.Styles.Common.FailureGlyph, statusFailure
 	case mergeDraft:
@@ -312,10 +375,25 @@ func (m *Model) viewReviewStatus() (string, checkSectionStatus) {
 
 	switch pr.Data.Primary.ReviewDecision {
 	case "APPROVED":
-		icon = m.ctx.Styles.Common.SuccessGlyph
+		icon = m.ctx.Styles.Common.CheckGlyph
 		title = "Changes approved"
 		subtitle = fmt.Sprintf("%d approving reviews", numApproving)
 		status = statusSuccess
+		_, _, opinionated, _ := m.reviewerSources()
+		people, bots, stale := data.ApprovalCounts(opinionated, pr.Data.HeadOid())
+		switch {
+		case people+bots > 0:
+			subtitle = approvalSubtitle(people, bots)
+			if people == 0 {
+				icon = m.ctx.Styles.Common.BotGlyph
+			}
+		case stale > 0:
+			// Only a bot's approval of code since pushed over: GitHub still counts it,
+			// but it is not an approval of what is there now.
+			icon = m.ctx.Styles.Common.WaitingGlyph
+			subtitle = "The bot's approval is of an earlier commit"
+			status = statusWaiting
+		}
 	case "CHANGES_REQUESTED":
 		icon = m.ctx.Styles.Common.FailureGlyph
 		title = "Changes requested"
@@ -349,6 +427,23 @@ func (m *Model) viewReviewStatus() (string, checkSectionStatus) {
 	}
 
 	return m.viewCheckCategory(icon, title, subtitle, false), status
+}
+
+// approvalSubtitle counts the approvals, saying how many are a bot's, such as github-actions',
+// so an approval by automation is not taken for a person's.
+func approvalSubtitle(people, bots int) string {
+	total := people + bots
+	noun := "approving reviews"
+	if total == 1 {
+		noun = "approving review"
+	}
+	switch {
+	case bots == 0:
+		return fmt.Sprintf("%d %s", total, noun)
+	case people == 0:
+		return fmt.Sprintf("%d %s (bot)", total, noun)
+	}
+	return fmt.Sprintf("%d %s (%d bot)", total, noun, bots)
 }
 
 func (m *Model) viewCheckCategory(icon, title, subtitle string, isLast bool) string {

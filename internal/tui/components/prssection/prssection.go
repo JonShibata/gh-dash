@@ -289,7 +289,7 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 				// The verdict is tied to a commit, so a push discards it on its own.
 				verdicts := make(map[string]prrow.Data, len(m.Prs))
 				for _, p := range m.Prs {
-					if p.ChecksVerdict != "" {
+					if p.ChecksVerdict != "" || p.ReadyCommit != "" {
 						verdicts[p.GetUrl()] = p
 					}
 				}
@@ -298,6 +298,9 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 						msg.Prs[i].ChecksVerdict = old.ChecksVerdict
 						msg.Prs[i].ChecksVerdictCommit = old.ChecksVerdictCommit
 						msg.Prs[i].ChecksVerdictAt = old.ChecksVerdictAt
+						msg.Prs[i].Ready = old.Ready
+						msg.Prs[i].ReadyCommit = old.ReadyCommit
+						msg.Prs[i].ReadyAt = old.ReadyAt
 					}
 				}
 				m.Prs = msg.Prs
@@ -340,25 +343,28 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 	return m, tea.Batch(cmd, searchCmd, promptCmd, tableCmd)
 }
 
-// ChecksVerdictTargets returns the URLs of up to limit PRs whose list status
-// needs the Checks tab's verdict: GitHub's rollup says a check failed, but
-// that may be a check that is not required, and only the full check data can
-// tell. A PR is returned at most once per ttl, and not while its verdict for
-// the current commit is that recent.
+// ChecksVerdictTargets returns the URLs of up to limit PRs the list has to look
+// into with the PR's full data, because the bulk list cannot settle what it shows:
+//   - GitHub's rollup says a check failed, but that may be a check that is not
+//     required, and only the full check data can tell;
+//   - the PR might be ready to merge, which the bulk merge state is too loose to say.
+//
+// A PR is returned at most once per ttl, and not while what it needs is that recent.
 func (m *Model) ChecksVerdictTargets(now time.Time, ttl time.Duration, limit int) []string {
 	var urls []string
 	for _, pr := range m.Prs {
 		if len(urls) >= limit {
 			break
 		}
-		if pr.Primary == nil || !pr.RollupFailing() {
+		if pr.Primary == nil {
+			continue
+		}
+		needsVerdict := pr.RollupFailing() && pr.VerdictStale(now, ttl)
+		needsReadiness := pr.ReadinessCandidate() && pr.ReadinessStale(now, ttl)
+		if !needsVerdict && !needsReadiness {
 			continue
 		}
 		url := pr.GetUrl()
-		if pr.ChecksVerdict != "" && pr.ChecksVerdictCommit == pr.LastCommitUrl() &&
-			now.Sub(pr.ChecksVerdictAt) < ttl {
-			continue
-		}
 		if asked, ok := m.checksAsked[url]; ok && now.Sub(asked) < ttl {
 			continue
 		}
@@ -384,6 +390,38 @@ func (m *Model) SetChecksVerdict(url string, state checks.CommitState, commitUrl
 		m.Prs[i].ChecksVerdictCommit = commitUrl
 		m.Prs[i].ChecksVerdictAt = at
 		if m.Prs[i].CIState() != before {
+			changed = true
+		}
+	}
+	if changed {
+		m.Table.SetRows(m.BuildRows())
+	}
+	return changed
+}
+
+// PrimaryOf is the list data of the PR at url, or nil when it is not in the list.
+func (m *Model) PrimaryOf(url string) *data.PullRequestData {
+	for i := range m.Prs {
+		if m.Prs[i].Primary != nil && m.Prs[i].GetUrl() == url {
+			return m.Prs[i].Primary
+		}
+	}
+	return nil
+}
+
+// SetReadiness records whether the PR at url can be merged, from its full data,
+// and reports whether what the list shows for it changed.
+func (m *Model) SetReadiness(url string, r prrow.Readiness, commitUrl string, at time.Time) bool {
+	changed := false
+	for i := range m.Prs {
+		if m.Prs[i].Primary == nil || m.Prs[i].GetUrl() != url {
+			continue
+		}
+		before := m.Prs[i].MergeReadiness()
+		m.Prs[i].Ready = r
+		m.Prs[i].ReadyCommit = commitUrl
+		m.Prs[i].ReadyAt = at
+		if m.Prs[i].MergeReadiness() != before {
 			changed = true
 		}
 	}
@@ -438,6 +476,7 @@ func GetSectionColumns(
 	)
 	stateLayout := config.MergeColumnConfigs(dLayout.State, sLayout.State)
 	ciLayout := config.MergeColumnConfigs(dLayout.Ci, sLayout.Ci)
+	mergeLayout := config.MergeColumnConfigs(dLayout.Merge, sLayout.Merge)
 	labelsLayout := config.MergeColumnConfigs(dLayout.Labels, sLayout.Labels)
 	linesLayout := config.MergeColumnConfigs(dLayout.Lines, sLayout.Lines)
 
@@ -483,6 +522,12 @@ func GetSectionColumns(
 				Width:  &ctx.Styles.PrSection.CiCellWidth,
 				Grow:   new(bool),
 				Hidden: ciLayout.Hidden,
+			},
+			{
+				Title:  constants.MergeColumnIcon,
+				Width:  &ctx.Styles.PrSection.CiCellWidth,
+				Grow:   new(bool),
+				Hidden: mergeLayout.Hidden,
 			},
 			{
 				Title:  "",
@@ -553,6 +598,12 @@ func GetSectionColumns(
 			Width:  &ctx.Styles.PrSection.CiCellWidth,
 			Grow:   new(bool),
 			Hidden: ciLayout.Hidden,
+		},
+		{
+			Title:  constants.MergeColumnIcon,
+			Width:  &ctx.Styles.PrSection.CiCellWidth,
+			Grow:   new(bool),
+			Hidden: mergeLayout.Hidden,
 		},
 		{
 			Title:  "",

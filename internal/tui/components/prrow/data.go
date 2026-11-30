@@ -23,7 +23,27 @@ type Data struct {
 	ChecksVerdict       ghchecks.CommitState
 	ChecksVerdictCommit string
 	ChecksVerdictAt     time.Time
+
+	// Ready is what the PR's own data, not the bulk list, says about merging
+	// it, for the commit ReadyCommit (its URL). The list's merge state is too
+	// loose to trust: it is often UNKNOWN, and BLOCKED for PRs GitHub later
+	// calls CLEAN. Unknown until the PR has been looked into.
+	Ready       Readiness
+	ReadyCommit string
+	ReadyAt     time.Time
 }
+
+// Readiness is whether a PR can be merged, as the list's merge column shows it.
+type Readiness int
+
+const (
+	// ReadinessUnknown covers every PR that is not known to be mergeable, and
+	// is shown neutrally: blocked on reviews or checks, a draft, or not looked into yet.
+	ReadinessUnknown Readiness = iota
+	ReadinessReady
+	ReadinessConflicts
+	ReadinessBehind
+)
 
 // LastCommitUrl is the URL of the PR's newest commit as the list query knows it.
 func (data Data) LastCommitUrl() string {
@@ -193,4 +213,129 @@ func (data Data) GetFirstFailedCheckUrl() string {
 		}
 	}
 	return ""
+}
+
+func (data Data) hasCurrentReadiness() bool {
+	return data.ReadyCommit != "" && data.ReadyCommit == data.LastCommitUrl()
+}
+
+// isOpenPR reports whether the PR is open and not a draft.
+func (data Data) isOpenPR() bool {
+	return data.Primary != nil && data.Primary.State == "OPEN" && !data.Primary.IsDraft
+}
+
+// reviewBlocks reports whether the list's review decision rules out a merge.
+func (data Data) reviewBlocks() bool {
+	d := data.Primary.ReviewDecision
+	return d == "CHANGES_REQUESTED" || d == "REVIEW_REQUIRED"
+}
+
+// MergeReadiness is what the merge column shows. A conflict is plain in the
+// list's data. Ready needs the PR to have been looked into and nothing the
+// list sees now to contradict it: a review decision, or checks that are no
+// longer passing.
+func (data Data) MergeReadiness() Readiness {
+	if !data.isOpenPR() {
+		return ReadinessUnknown
+	}
+	if data.HasConflict() || data.ConflictParent != 0 {
+		return ReadinessConflicts
+	}
+	if !data.hasCurrentReadiness() {
+		return ReadinessUnknown
+	}
+	switch data.Ready {
+	case ReadinessReady:
+		if data.reviewBlocks() || data.VerdictPending() {
+			return ReadinessUnknown
+		}
+		switch data.CIState() {
+		case ghchecks.CommitStateFailure, ghchecks.CommitStateError,
+			ghchecks.CommitStatePending, ghchecks.CommitStateExpected:
+			return ReadinessUnknown
+		}
+		return ReadinessReady
+	case ReadinessBehind:
+		return ReadinessBehind
+	}
+	return ReadinessUnknown
+}
+
+// ReadinessCandidate reports whether the list's data leaves open that the PR
+// is ready to merge, so that it is worth looking into. A PR that is a draft,
+// conflicts, needs a review or has checks that are not passing cannot be.
+func (data Data) ReadinessCandidate() bool {
+	if !data.isOpenPR() || data.HasConflict() || data.ConflictParent != 0 || data.reviewBlocks() {
+		return false
+	}
+	switch data.RollupState() {
+	case ghchecks.CommitStatePending, ghchecks.CommitStateExpected:
+		return false
+	}
+	return true
+}
+
+// ReadinessStale reports whether the PR's readiness should be looked into again.
+func (data Data) ReadinessStale(now time.Time, ttl time.Duration) bool {
+	return !data.hasCurrentReadiness() || now.Sub(data.ReadyAt) >= ttl
+}
+
+// VerdictStale reports whether the checks verdict should be looked into again.
+func (data Data) VerdictStale(now time.Time, ttl time.Duration) bool {
+	return !data.hasCurrentVerdict() || now.Sub(data.ChecksVerdictAt) >= ttl
+}
+
+// opinionatedReviews is the latest approving or change-requesting review per
+// author, from the PR's own data once it has it, else from the list.
+func (d Data) opinionatedReviews() []data.Review {
+	if d.IsEnriched {
+		return d.Enriched.LatestOpinionatedReviews.Nodes
+	}
+	if d.Primary != nil {
+		return d.Primary.LatestOpinionatedReviews.Nodes
+	}
+	return nil
+}
+
+// HeadOid is the PR's newest commit, from the PR's own data once it has it.
+func (d Data) HeadOid() string {
+	if d.IsEnriched && d.Enriched.HeadRefOid != "" {
+		return d.Enriched.HeadRefOid
+	}
+	if d.Primary != nil {
+		return d.Primary.HeadRefOid
+	}
+	return ""
+}
+
+// ApprovedByBotsOnly reports whether the PR is approved, but only by bots such as
+// github-actions, on its newest commit. When who approved is not known, it is not.
+func (d Data) ApprovedByBotsOnly() bool {
+	people, bots, _ := data.ApprovalCounts(d.opinionatedReviews(), d.HeadOid())
+	return people == 0 && bots > 0
+}
+
+// ApprovalIsStale reports whether the only approvals are bots' of an earlier commit:
+// the PR was pushed to since, and the bot has not approved the new code. GitHub still
+// counts such an approval, but it says nothing about what is there now.
+func (d Data) ApprovalIsStale() bool {
+	people, bots, stale := data.ApprovalCounts(d.opinionatedReviews(), d.HeadOid())
+	return people == 0 && bots == 0 && stale > 0
+}
+
+// ChangesRequestedByBotsOnly reports whether the only reviews asking for changes
+// are from bots. When who asked is not known, it is not.
+func (d Data) ChangesRequestedByBotsOnly() bool {
+	people, bots := 0, 0
+	for _, r := range d.opinionatedReviews() {
+		if r.State != "CHANGES_REQUESTED" {
+			continue
+		}
+		if r.IsBot() {
+			bots++
+		} else {
+			people++
+		}
+	}
+	return people == 0 && bots > 0
 }

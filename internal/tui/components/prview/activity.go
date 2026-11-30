@@ -462,7 +462,7 @@ func (m *Model) renderReviewRow(review data.Review, width int) string {
 	faint := lipgloss.NewStyle().Foreground(m.ctx.Theme.FaintText)
 	return lipgloss.JoinHorizontal(
 		lipgloss.Top,
-		m.renderReviewDecision(review.State),
+		m.renderReviewDecision(review),
 		" @",
 		review.Author.Login,
 		faint.Render(" reviewed · "+utils.TimeElapsed(review.CreatedAt)),
@@ -513,7 +513,7 @@ func (m *Model) renderReviewBody(review data.Review) (string, error) {
 
 func (m *Model) renderReviewHeader(review data.Review) string {
 	return lipgloss.JoinHorizontal(lipgloss.Top,
-		m.renderReviewDecision(review.State),
+		m.renderReviewDecision(review),
 		" ",
 		m.ctx.Styles.Common.MainTextStyle.Render(review.Author.Login),
 		" ",
@@ -640,15 +640,21 @@ func (m *Model) renderReviewThread(
 	return lipgloss.JoinVertical(lipgloss.Left, header, body), nil
 }
 
-func (m *Model) renderReviewDecision(decision string) string {
-	switch decision {
+func (m *Model) renderReviewDecision(review data.Review) string {
+	switch review.State {
 	case "PENDING":
 		return m.ctx.Styles.Common.WaitingGlyph
 	case "COMMENTED":
 		return lipgloss.NewStyle().Foreground(m.ctx.Theme.FaintText).Render("󰈈")
 	case "APPROVED":
-		return m.ctx.Styles.Common.SuccessGlyph
+		if review.IsBot() {
+			return m.ctx.Styles.Common.BotGlyph
+		}
+		return m.ctx.Styles.Common.CheckGlyph
 	case "CHANGES_REQUESTED":
+		if review.IsBot() {
+			return lipgloss.NewStyle().Foreground(m.ctx.Theme.ErrorText).Render(constants.BotIcon)
+		}
 		return m.ctx.Styles.Common.FailureGlyph
 	}
 

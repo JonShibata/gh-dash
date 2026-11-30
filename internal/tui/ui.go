@@ -2626,13 +2626,13 @@ func (m *Model) refreshPRRows() {
 // until the PR is enriched, since only then is the activity actually on
 // screen, and it never marks anything newer than what was loaded.
 func (m *Model) markActivityRead(pr *prrow.Data) {
-	if pr == nil || pr.Primary == nil || !pr.IsEnriched {
+	if pr == nil || pr.Primary == nil || !pr.IsEnriched || m.ctx.User == "" {
 		return
 	}
 	if m.prView.SelectedTab() != prview.ActivityTab {
 		return
 	}
-	through := latestActivity(&pr.Enriched)
+	through := latestActivity(&pr.Enriched, m.ctx.User)
 	if through.IsZero() {
 		return
 	}
@@ -2648,26 +2648,30 @@ func (m *Model) markActivityRead(pr *prrow.Data) {
 }
 
 // latestActivity returns the time of the newest comment, review comment or
-// review on a PR. Authors hidden by config are included on purpose: the tab
-// was opened, and the daemon counts their activity too.
-func latestActivity(e *data.EnrichedPullRequestData) time.Time {
+// review on a PR by someone other than self, so posting a comment does not mark
+// earlier unread items read. Authors hidden by config are included on purpose:
+// the tab was opened, and the daemon counts their activity too.
+func latestActivity(e *data.EnrichedPullRequestData, self string) time.Time {
 	var latest time.Time
-	bump := func(t time.Time) {
+	bump := func(author string, t time.Time) {
+		if strings.EqualFold(author, self) {
+			return
+		}
 		if t.After(latest) {
 			latest = t
 		}
 	}
 	for _, c := range e.Comments.Nodes {
-		bump(c.CreatedAt)
+		bump(c.Author.Login, c.CreatedAt)
 	}
 	for _, t := range e.ReviewThreads.Nodes {
 		for _, c := range t.Comments.Nodes {
-			bump(c.CreatedAt)
+			bump(c.Author.Login, c.CreatedAt)
 		}
 	}
 	for _, r := range e.Reviews.Nodes {
-		bump(r.CreatedAt)
-		bump(r.UpdatedAt)
+		bump(r.Author.Login, r.CreatedAt)
+		bump(r.Author.Login, r.UpdatedAt)
 	}
 	return latest
 }
