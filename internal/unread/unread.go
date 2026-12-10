@@ -12,10 +12,17 @@
 //	<number>.read    Written by gh-dash (and `gh-pr-watch --clear`): the
 //	                 RFC3339 timestamp the PR has been read through. The
 //	                 value only ever moves forward.
+//	<number>.backport Written by the daemon only. One line per backport
+//	                 failure comment: "<ts>\t<comment id>\t<branch>,<branch>".
+//	<number>.resolved Written by the daemon only. One line per failed branch a
+//	                 backport PR covers: "<branch>\t<open|final>".
+//	<number>.dismissed Written by `gh-pr-watch --dismiss`: "<branch>\t<ts>".
 //
-// An event is unread while its timestamp is after the .read timestamp. Each
-// file has one writer, so the daemon and gh-dash never overwrite each
-// other's updates, and marking read needs no edit to the events file.
+// An event is unread while its timestamp is after the .read timestamp. A
+// failed backport branch counts until it is in .resolved or .dismissed;
+// reading the PR does not clear it. Each file has one writer, so the daemon
+// and gh-dash never overwrite each other's updates, and marking read needs
+// no edit to the events file.
 package unread
 
 import (
@@ -29,8 +36,14 @@ import (
 )
 
 const (
-	eventsExt = ".events"
-	readExt   = ".read"
+	eventsExt    = ".events"
+	readExt      = ".read"
+	backportExt  = ".backport"
+	resolvedExt  = ".resolved"
+	dismissedExt = ".dismissed"
+
+	// The daemon once wrote backport failures as events; .backport holds them now.
+	backportFailedKind = "backport_failed"
 )
 
 // Store reads and updates the unread store. The zero value and a nil *Store
@@ -112,22 +125,32 @@ func (s *Store) Load() bool {
 		for _, repo := range repos {
 			dir := filepath.Join(s.root, owner.Name(), repo.Name())
 			files, _ := os.ReadDir(dir)
+			repoName := owner.Name() + "/" + repo.Name()
 			for _, f := range files {
 				name := f.Name()
-				if !strings.HasSuffix(name, eventsExt) {
+				ext := filepath.Ext(name)
+				if ext != eventsExt && ext != backportExt {
 					continue
 				}
-				number, err := strconv.Atoi(strings.TrimSuffix(name, eventsExt))
+				number, err := strconv.Atoi(strings.TrimSuffix(name, ext))
 				if err != nil || number <= 0 {
 					continue
 				}
-				repoName := owner.Name() + "/" + repo.Name()
-				n := countUnread(filepath.Join(dir, name), readThrough(filepath.Join(dir, strings.TrimSuffix(name, eventsExt)+readExt)))
-				if n > 0 {
-					counts[key(repoName, number)] = n
-					total += n
+				k := key(repoName, number)
+				if _, done := counts[k]; done {
+					continue
 				}
+				base := filepath.Join(dir, strconv.Itoa(number))
+				n := countUnread(base+eventsExt, readThrough(base+readExt)) + outstandingBackports(base)
+				counts[k] = n
+				total += n
 			}
+		}
+	}
+
+	for k, n := range counts {
+		if n == 0 {
+			delete(counts, k)
 		}
 	}
 
@@ -174,7 +197,7 @@ func (s *Store) MarkRead(repo string, number int, through time.Time) (bool, erro
 	}
 
 	s.marked[k] = through
-	n := countUnread(base+eventsExt, through)
+	n := countUnread(base+eventsExt, through) + outstandingBackports(base)
 	s.total += n - s.counts[k]
 	if n > 0 {
 		s.counts[k] = n
@@ -231,8 +254,45 @@ func readThrough(path string) time.Time {
 	return t
 }
 
+// fieldsOf returns field n (0-based) of each tab-separated line in path,
+// split on commas, as a set. A missing file gives an empty set.
+func fieldsOf(path string, n int) map[string]struct{} {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	set := map[string]struct{}{}
+	for _, line := range strings.Split(string(b), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) <= n {
+			continue
+		}
+		for _, v := range strings.Split(fields[n], ",") {
+			if v != "" {
+				set[v] = struct{}{}
+			}
+		}
+	}
+	return set
+}
+
+// outstandingBackports counts the PR's failed backport branches that are
+// neither resolved by a backport PR nor dismissed.
+func outstandingBackports(base string) int {
+	n := 0
+	resolved, dismissed := fieldsOf(base+resolvedExt, 0), fieldsOf(base+dismissedExt, 0)
+	for b := range fieldsOf(base+backportExt, 2) {
+		_, r := resolved[b]
+		_, d := dismissed[b]
+		if !r && !d {
+			n++
+		}
+	}
+	return n
+}
+
 // countUnread counts the distinct events in an events file newer than
-// through. Malformed lines are skipped.
+// through. Malformed lines and backport_failed events are skipped.
 func countUnread(path string, through time.Time) int {
 	f, err := os.Open(path)
 	if err != nil {
@@ -248,7 +308,7 @@ func countUnread(path string, through time.Time) int {
 			continue
 		}
 		ts, err := time.Parse(time.RFC3339, fields[0])
-		if err != nil || !ts.After(through) {
+		if err != nil || !ts.After(through) || fields[1] == backportFailedKind {
 			continue
 		}
 		seen[fields[1]+"\t"+fields[2]] = struct{}{}

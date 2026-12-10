@@ -145,6 +145,68 @@ func TestDuplicateAndMalformedEvents(t *testing.T) {
 	}
 }
 
+func writeFile(t *testing.T, root, repo string, number int, ext, body string) string {
+	t.Helper()
+	dir := filepath.Join(root, filepath.FromSlash(repo))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(dir, strconv.Itoa(number)+ext)
+	if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+func TestBackportBranchesCountUntilResolvedOrDismissed(t *testing.T) {
+	root := t.TempDir()
+	// Two failure comments share 25.7, so it counts once.
+	writeFile(t, root, "o/r", 1, backportExt,
+		"2026-11-20T10:00:00Z\t11\t25.4,25.7\n2026-11-21T10:00:00Z\t12\t25.7,26.1\n")
+	s := NewAt(root)
+	s.Load()
+	if got := s.Count("o/r", 1); got != 3 {
+		t.Fatalf("Count = %d, want 3 (one per distinct branch, no .events file)", got)
+	}
+
+	// Reading the PR past every failure does not clear them.
+	if _, err := s.MarkRead("o/r", 1, ts("2026-12-01T00:00:00Z")); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Count("o/r", 1); got != 3 {
+		t.Fatalf("Count after MarkRead = %d, want 3", got)
+	}
+
+	resolved := writeFile(t, root, "o/r", 1, resolvedExt, "25.4\tfinal\n")
+	writeFile(t, root, "o/r", 1, dismissedExt, "26.1\t2026-12-01T00:00:00Z\n")
+	s.Load()
+	if got := s.Count("o/r", 1); got != 1 {
+		t.Fatalf("Count = %d, want 1 (25.7 only)", got)
+	}
+
+	// The daemon drops a branch from .resolved when its backport PR closes.
+	if err := os.WriteFile(resolved, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.Load()
+	if got := s.Count("o/r", 1); got != 2 {
+		t.Fatalf("Count after un-resolve = %d, want 2", got)
+	}
+}
+
+func TestLegacyBackportEventsAreIgnored(t *testing.T) {
+	root := t.TempDir()
+	writeEvents(t, root, "o/r", 1,
+		"2026-11-20T10:00:00Z\tbackport_failed\t2",
+		"2026-11-20T10:00:00Z\tissue_comment\t2",
+	)
+	s := NewAt(root)
+	s.Load()
+	if got := s.Count("o/r", 1); got != 1 {
+		t.Fatalf("Count = %d, want 1", got)
+	}
+}
+
 func TestNilAndEmptyStore(t *testing.T) {
 	var s *Store
 	if s.Count("o/r", 1) != 0 || s.Total() != 0 || s.Load() {
