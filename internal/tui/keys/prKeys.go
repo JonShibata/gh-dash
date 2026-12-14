@@ -22,11 +22,8 @@ type PRKeyMap struct {
 	Close                    key.Binding
 	SummaryViewMore          key.Binding
 	Ready                    key.Binding
-	MarkDraft                key.Binding
-	Reopen                   key.Binding
 	Merge                    key.Binding
 	Update                   key.Binding
-	WatchChecks              key.Binding
 	ApproveWorkflows         key.Binding
 	ToggleSmartFiltering     key.Binding
 	ViewIssues               key.Binding
@@ -36,10 +33,10 @@ type PRKeyMap struct {
 	AIReview                 key.Binding
 	ReviewThreadReply        key.Binding
 	ReviewThreadReplyResolve key.Binding
+	ResolveThread            key.Binding
 	NextReviewThread         key.Binding
 	PrevReviewThread         key.Binding
 	RequestReview            key.Binding
-	CopilotReview            key.Binding
 }
 
 var PRKeys = PRKeyMap{
@@ -79,25 +76,19 @@ var PRKeys = PRKeyMap{
 		key.WithKeys("C", "space"),
 		key.WithHelp("C/Space", "checkout"),
 	),
+	// Closes an open PR and reopens a closed one (see prCloseAction in ui.go).
 	Close: key.NewBinding(
 		key.WithKeys("x"),
-		key.WithHelp("x", "close"),
+		key.WithHelp("x", "close / reopen"),
 	),
 	SummaryViewMore: key.NewBinding(
 		key.WithKeys("e"),
 		key.WithHelp("e", "expand description"),
 	),
-	Reopen: key.NewBinding(
-		key.WithKeys("X"),
-		key.WithHelp("X", "reopen"),
-	),
+	// Marks a draft ready for review and a ready PR back as draft.
 	Ready: key.NewBinding(
 		key.WithKeys("W"),
-		key.WithHelp("W", "ready for review"),
-	),
-	MarkDraft: key.NewBinding(
-		key.WithKeys("B"),
-		key.WithHelp("B", "back to draft"),
+		key.WithHelp("W", "ready for review / back to draft"),
 	),
 	Merge: key.NewBinding(
 		key.WithKeys("m"),
@@ -106,10 +97,6 @@ var PRKeys = PRKeyMap{
 	Update: key.NewBinding(
 		key.WithKeys("u"),
 		key.WithHelp("u", "update pr from base branch"),
-	),
-	WatchChecks: key.NewBinding(
-		key.WithKeys("w"),
-		key.WithHelp("w", "watch checks"),
 	),
 	ApproveWorkflows: key.NewBinding(
 		key.WithKeys("V"),
@@ -139,20 +126,23 @@ var PRKeys = PRKeyMap{
 		key.WithKeys("i"),
 		key.WithHelp("i", "ai review"),
 	),
-	// Uppercase R overrides the universal "refresh all" binding ONLY when the
-	// prview is in fullscreen on the Activity tab with a focused thread
-	// (see ui.go). Outside that scope, R remains "refresh all", and lowercase
-	// r is never taken: it stays Refresh in every view.
+	// Works only when the prview is in fullscreen on the Activity tab with a
+	// focused thread (see ui.go). Lowercase r stays Refresh in every view.
 	ReviewThreadReply: key.NewBinding(
 		key.WithKeys("R"),
 		key.WithHelp("R", "reply to review thread"),
 	),
 	// ctrl+r replies to and resolves the focused thread in one motion, in the
-	// same fullscreen/Activity/focused-thread scope as R (see ui.go). It has
-	// no global meaning, so it overrides nothing.
+	// same fullscreen/Activity/focused-thread scope as R (see ui.go).
 	ReviewThreadReplyResolve: key.NewBinding(
 		key.WithKeys("ctrl+r"),
 		key.WithHelp("ctrl+r", "reply and resolve thread"),
+	),
+	// z resolves the focused thread, or unresolves it when it is resolved, in the
+	// same fullscreen/Activity/focused-thread scope as R (see ui.go).
+	ResolveThread: key.NewBinding(
+		key.WithKeys("z"),
+		key.WithHelp("z", "resolve / unresolve thread"),
 	),
 	NextReviewThread: key.NewBinding(
 		key.WithKeys("n"),
@@ -162,16 +152,12 @@ var PRKeys = PRKeyMap{
 		key.WithKeys("N"),
 		key.WithHelp("N", "previous review thread"),
 	),
-	// Repurposes universal `p` (TogglePreview) when in PRsView with a row.
-	// Mnemonic: "people". Wired in ui.go to fire BEFORE TogglePreview so
-	// the override is contextual; outside PRsView `p` still toggles preview.
+	// Repurposes universal `p` (TogglePreview) in the PR list with a row and on a
+	// PR opened from a notification. Mnemonic: "people". Wired in ui.go to fire
+	// BEFORE TogglePreview; ctrl+p still toggles the preview there.
 	RequestReview: key.NewBinding(
 		key.WithKeys("p"),
 		key.WithHelp("p", "request review (people)"),
-	),
-	CopilotReview: key.NewBinding(
-		key.WithKeys("I"),
-		key.WithHelp("I", "request Copilot review"),
 	),
 }
 
@@ -184,13 +170,13 @@ func PRFullHelp() [][]key.Binding {
 		{
 			PRKeys.Approve,
 			PRKeys.RequestReview,
-			PRKeys.CopilotReview,
 			PRKeys.Comment,
 			PRKeys.Label,
 			PRKeys.Assign,
 			PRKeys.Unassign,
 			PRKeys.ReviewThreadReply,
 			PRKeys.ReviewThreadReplyResolve,
+			PRKeys.ResolveThread,
 			PRKeys.NextReviewThread,
 			PRKeys.PrevReviewThread,
 		},
@@ -199,11 +185,8 @@ func PRFullHelp() [][]key.Binding {
 			PRKeys.Merge,
 			PRKeys.Update,
 			PRKeys.Close,
-			PRKeys.Reopen,
 			PRKeys.Ready,
-			PRKeys.MarkDraft,
 			PRKeys.Checkout,
-			PRKeys.WatchChecks,
 			PRKeys.OpenFirstFailed,
 			PRKeys.RerunFailedChecks,
 			PRKeys.JenkinsRerun,
@@ -244,6 +227,10 @@ func rebindPRKeys(keys []config.Keybinding) error {
 			continue
 		}
 
+		if isRetiredBuiltin("pr", prKey.Builtin) {
+			continue
+		}
+
 		log.Debug("Rebinding PR key", "builtin", prKey.Builtin, "key", prKey.Key)
 
 		var key *key.Binding
@@ -271,16 +258,10 @@ func rebindPRKeys(keys []config.Keybinding) error {
 			key = &PRKeys.Close
 		case "ready":
 			key = &PRKeys.Ready
-		case "markDraft":
-			key = &PRKeys.MarkDraft
-		case "reopen":
-			key = &PRKeys.Reopen
 		case "merge":
 			key = &PRKeys.Merge
 		case "update":
 			key = &PRKeys.Update
-		case "watchChecks":
-			key = &PRKeys.WatchChecks
 		case "approveWorkflows":
 			key = &PRKeys.ApproveWorkflows
 		case "viewIssues":
@@ -295,12 +276,12 @@ func rebindPRKeys(keys []config.Keybinding) error {
 			key = &PRKeys.JenkinsRerun
 		case "aiReview":
 			key = &PRKeys.AIReview
-		case "copilotReview":
-			key = &PRKeys.CopilotReview
 		case "reviewThreadReply":
 			key = &PRKeys.ReviewThreadReply
 		case "reviewThreadReplyResolve":
 			key = &PRKeys.ReviewThreadReplyResolve
+		case "resolveThread":
+			key = &PRKeys.ResolveThread
 		default:
 			return fmt.Errorf("unknown built-in pr key: '%s'", prKey.Builtin)
 		}

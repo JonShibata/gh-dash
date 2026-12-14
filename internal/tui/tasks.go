@@ -44,11 +44,11 @@ func (m *Model) openBrowser() tea.Cmd {
 	return tea.Batch(startCmd, openCmd)
 }
 
-// openFirstFailedCheck opens the details URL of the first failed check on
-// the current PR. Falls back to a clear error if there are no failures or
-// the PR isn't enriched yet — never opens the PR URL as a substitute,
-// since "go to the failure" and "go to the PR" are different intents.
-func (m *Model) openFirstFailedCheck() tea.Cmd {
+// openFirstFailedCheck opens the details URL of the first failed check on pr.
+// Falls back to a clear error if there are no failures or the PR isn't enriched
+// yet — never opens the PR URL as a substitute, since "go to the failure" and
+// "go to the PR" are different intents.
+func (m *Model) openFirstFailedCheck(pr *prrow.Data) tea.Cmd {
 	taskId := fmt.Sprintf("open_failed_check_%d", time.Now().Unix())
 	task := context.Task{
 		Id:           taskId,
@@ -59,20 +59,6 @@ func (m *Model) openFirstFailedCheck() tea.Cmd {
 	}
 	startCmd := m.ctx.StartTask(task)
 	openCmd := func() tea.Msg {
-		currRow := m.getCurrRowData()
-		if currRow == nil || reflect.ValueOf(currRow).IsNil() {
-			return constants.TaskFinishedMsg{
-				TaskId: taskId,
-				Err:    errors.New("no PR selected"),
-			}
-		}
-		pr, ok := currRow.(*prrow.Data)
-		if !ok {
-			return constants.TaskFinishedMsg{
-				TaskId: taskId,
-				Err:    errors.New("current selection is not a PR"),
-			}
-		}
 		failedUrl := pr.GetFirstFailedCheckUrl()
 		if failedUrl == "" {
 			return constants.TaskFinishedMsg{

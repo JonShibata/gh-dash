@@ -41,8 +41,7 @@ The following built-in universal commands can be overridden with custom keybinds
 | `togglePreview` | toggle the preview pane                         |
 | `openGithub`    | open the selection in GitHub                    |
 | `refresh`       | refresh the current section                     |
-| `refreshAll`    | refresh all sections                            |
-| `redraw`        | redraw the screen - in case of visual artifacts |
+| `refreshAll`    | refresh all sections (no default key)           |
 | `pageDown`      | go one page down in the preview pane            |
 | `pageUp`        | go one page up in the preview pane              |
 | `nextSection`   | go to next section                              |
@@ -103,12 +102,10 @@ The following built-in PR commands can be overridden with custom keybinds:
 | `comment`          | add a comment to the PR                     |
 | `diff`             | show the diff of the PR                     |
 | `checkout`         | locally checkout the PR                     |
-| `close`            | close the PR                                |
-| `ready`            | mark the PR as ready                        |
-| `reopen`           | reopen a closed PR                          |
+| `close`            | close an open PR, reopen a closed one       |
+| `ready`            | mark a draft ready, a ready PR back to draft |
 | `merge`            | merge the PR                                |
 | `update`           | update the PR to the latest base branch     |
-| `watchChecks`      | watch the checks of the PR and get notified |
 | `approveWorkflows` | approve the runs of the PR                  |
 | `viewIssues`       | switch to the Issues view                   |
 | `summaryViewMore`  | expand the truncated PR description         |
@@ -150,8 +147,7 @@ The following built-in PR commands can be overridden with custom keybinds:
 | `unassign` | remove assigned users from the issue |
 | `comment`  | add a comment to the issue           |
 | `checkout` | checkout a branch for the issue      |
-| `close`    | close the issue                      |
-| `reopen`   | reopen a closed issue                |
+| `close`    | close an open issue, reopen a closed one |
 | `viewPrs`  | switch to the PRs view               |
 
 See [issue keys](../../getting-started/keybindings/selected-issue/) for more details.

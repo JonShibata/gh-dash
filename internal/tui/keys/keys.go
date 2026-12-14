@@ -2,6 +2,8 @@ package keys
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
@@ -30,6 +32,22 @@ func applyRebind(b *key.Binding, kb config.Keybinding, helpDesc string) {
 	b.SetKeys(kb.Key)
 	b.SetHelp(kb.Key, helpDesc)
 	b.SetEnabled(true)
+}
+
+// retiredBuiltins are builtin names an older config may still use. They are
+// skipped with a warning instead of failing the whole config.
+var retiredBuiltins = map[string][]string{
+	"universal": {"redraw"},
+	"pr":        {"markDraft", "reopen", "copilotReview"},
+	"issue":     {"reopen"},
+}
+
+func isRetiredBuiltin(scope, builtin string) bool {
+	if !slices.Contains(retiredBuiltins[scope], builtin) {
+		return false
+	}
+	log.Warn("Ignoring retired builtin keybinding", "scope", scope, "builtin", builtin)
+	return true
 }
 
 // NotificationSubjectType indicates what type of content is being viewed in the notifications view
@@ -62,7 +80,6 @@ type KeyMap struct {
 	OpenGithub            key.Binding
 	Refresh               key.Binding
 	RefreshAll            key.Binding
-	Redraw                key.Binding
 	PageDown              key.Binding
 	PageUp                key.Binding
 	NextSection           key.Binding
@@ -155,7 +172,7 @@ func (k KeyMap) NavigationKeys() []key.Binding {
 // find/refresh.
 func (k KeyMap) AppKeys() []key.Binding {
 	return []key.Binding{
-		k.TogglePreview,
+		k.togglePreviewForHelp(),
 		k.TogglePreviewPosition,
 		k.EnterDetail,
 		k.ExitDetail,
@@ -167,6 +184,29 @@ func (k KeyMap) AppKeys() []key.Binding {
 		k.Refresh,
 		k.RefreshAll,
 	}
+}
+
+// togglePreviewForHelp drops the keys that request review has taken in this view,
+// so p is listed once, under the PR actions.
+func (k KeyMap) togglePreviewForHelp() key.Binding {
+	requestReviewShown := k.viewType == config.PRsView ||
+		(k.viewType == config.NotificationsView && notificationSubject == NotificationSubjectPR)
+	if !requestReviewShown {
+		return k.TogglePreview
+	}
+
+	taken := PRKeys.RequestReview.Keys()
+	var free []string
+	for _, kk := range k.TogglePreview.Keys() {
+		if !slices.Contains(taken, kk) {
+			free = append(free, kk)
+		}
+	}
+
+	b := k.TogglePreview
+	b.SetKeys(free...)
+	b.SetHelp(strings.Join(free, "/"), b.Help().Desc)
+	return b
 }
 
 func (k KeyMap) QuitAndHelpKeys() []key.Binding {
@@ -190,9 +230,11 @@ var Keys = &KeyMap{
 		key.WithKeys("G", "end"),
 		key.WithHelp("G/end", "last item"),
 	),
+	// ctrl+p is the key that always toggles the preview: p is request review in
+	// the PR list and on a PR opened from a notification (see ui.go).
 	TogglePreview: key.NewBinding(
-		key.WithKeys("p"),
-		key.WithHelp("p", "toggle preview"),
+		key.WithKeys("p", "ctrl+p"),
+		key.WithHelp("p/ctrl+p", "toggle preview"),
 	),
 	TogglePreviewPosition: key.NewBinding(
 		key.WithKeys("P"),
@@ -212,11 +254,11 @@ var Keys = &KeyMap{
 	),
 	Refresh: key.NewBinding(
 		key.WithKeys("r"),
-		key.WithHelp("r", "refresh & redraw"),
+		key.WithHelp("r", "refresh"),
 	),
+	// No default key: R replies to a review thread. Bind it with the refreshAll builtin.
 	RefreshAll: key.NewBinding(
-		key.WithKeys("R"),
-		key.WithHelp("R", "refresh all & redraw"),
+		key.WithHelp("", "refresh all"),
 	),
 	PageDown: key.NewBinding(
 		key.WithKeys("ctrl+d"),
@@ -318,6 +360,10 @@ func rebindUniversal(universal []config.Keybinding) error {
 			continue
 		}
 
+		if isRetiredBuiltin("universal", kb.Builtin) {
+			continue
+		}
+
 		log.Debug("Rebinding universal key", "builtin", kb.Builtin, "key", kb.Key)
 
 		var key *key.Binding
@@ -341,8 +387,6 @@ func rebindUniversal(universal []config.Keybinding) error {
 			key = &Keys.Refresh
 		case "refreshAll":
 			key = &Keys.RefreshAll
-		case "redraw":
-			key = &Keys.Redraw
 		case "pageDown":
 			key = &Keys.PageDown
 		case "pageUp":

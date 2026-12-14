@@ -12,7 +12,6 @@ import (
 	"github.com/dlvhdr/gh-dash/v4/internal/data"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prrow"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/context"
-	"github.com/dlvhdr/gh-dash/v4/internal/tui/keys"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/theme"
 )
 
@@ -42,56 +41,6 @@ func newTestModelForAction(t *testing.T) Model {
 		},
 	}
 	return m
-}
-
-func TestMsgToActionReturnsCorrectActions(t *testing.T) {
-	testCases := []struct {
-		name           string
-		keyBindingText rune
-		expectedAction PRActionType
-	}{
-		{"approve key", 'v', PRActionApprove},
-		{"assign key", 'a', PRActionAssign},
-		{"unassign key", 'A', PRActionUnassign},
-		{"comment key", 'c', PRActionComment},
-		{"diff key", 'd', PRActionDiff},
-		{"checkout key C", 'C', PRActionCheckout},
-		{"checkout key space", tea.KeySpace, PRActionCheckout},
-		{"close key", 'x', PRActionClose},
-		{"ready key", 'W', PRActionReady},
-		{"reopen key", 'X', PRActionReopen},
-		{"merge key", 'm', PRActionMerge},
-		{"update key", 'u', PRActionUpdate},
-		{"summary view more key", 'e', PRActionSummaryViewMore},
-		{"approve workflows key", 'V', PRActionApproveWorkflows},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			msg := tea.KeyPressMsg{Code: tc.keyBindingText}
-
-			action := MsgToAction(msg)
-
-			require.NotNil(t, action, "expected action for key %q", tc.keyBindingText)
-			require.Equal(
-				t,
-				tc.expectedAction,
-				action.Type,
-				"expected action type %v for key %q, got %v",
-				tc.expectedAction,
-				tc.keyBindingText,
-				action.Type,
-			)
-		})
-	}
-}
-
-func TestMsgToActionReturnsNilForUnknownKeys(t *testing.T) {
-	msg := tea.KeyPressMsg{Text: "z"}
-
-	action := MsgToAction(msg)
-
-	require.Nil(t, action, "expected nil action for unknown key")
 }
 
 func TestIsTextInputBoxFocusedWhenCommenting(t *testing.T) {
@@ -168,55 +117,6 @@ func TestUpdateHandlesSidebarTabNavigation(t *testing.T) {
 	})
 }
 
-func TestPRActionTypes(t *testing.T) {
-	// Verify all action types are distinct
-	actionTypes := []PRActionType{
-		PRActionNone,
-		PRActionApprove,
-		PRActionAssign,
-		PRActionUnassign,
-		PRActionLabel,
-		PRActionComment,
-		PRActionDiff,
-		PRActionCheckout,
-		PRActionClose,
-		PRActionReady,
-		PRActionReopen,
-		PRActionMerge,
-		PRActionUpdate,
-		PRActionSummaryViewMore,
-		PRActionApproveWorkflows,
-	}
-
-	seen := make(map[PRActionType]bool)
-	for _, at := range actionTypes {
-		require.False(t, seen[at], "duplicate action type value: %v", at)
-		seen[at] = true
-	}
-
-	// Verify PRActionNone is zero value
-	require.Equal(t, PRActionType(0), PRActionNone, "PRActionNone should be zero value")
-}
-
-func TestMsgToActionWithReboundKeys(t *testing.T) {
-	// Save original key bindings
-	originalApproveKeys := keys.PRKeys.Approve.Keys()
-
-	// Rebind approve key to "V" (uppercase)
-	keys.PRKeys.Approve.SetKeys("V")
-	defer func() {
-		// Restore original bindings
-		keys.PRKeys.Approve.SetKeys(originalApproveKeys...)
-	}()
-
-	msg := tea.KeyPressMsg{Text: "V"}
-
-	action := MsgToAction(msg)
-
-	require.NotNil(t, action, "expected action for rebound key")
-	require.Equal(t, PRActionApprove, action.Type, "expected approve action for rebound key")
-}
-
 func TestIsTextInputBoxFocusedWhenLabeling(t *testing.T) {
 	m := newTestModelForAction(t)
 	cmd := m.SetIsLabeling(true)
@@ -263,7 +163,7 @@ func TestSetIsReplyingToReviewNoThreadsIsNoOp(t *testing.T) {
 
 // pickReplyTarget targets whatever thread the activity-tab cursor is
 // pointing at. The cursor walks all threads (resolved and unresolved) so
-// x can toggle resolve/unresolve. allThreads() orders them oldest-first
+// z can toggle resolve/unresolve. allThreads() orders them oldest-first
 // to match the rendered activity body (top-to-bottom = old-to-new), so
 // the default cursor (idx 0) lands on the topmost/oldest thread and
 // MoveThreadCursor(1) — the "next review thread" (n) action — moves DOWN

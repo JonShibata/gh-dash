@@ -2262,3 +2262,118 @@ func TestNotificationCommandTemplateVariables(t *testing.T) {
 		})
 	}
 }
+
+func newNotificationPRModel(t *testing.T, pr *data.PullRequestData) Model {
+	t.Helper()
+	cfg, err := config.ParseConfig(config.Location{
+		ConfigFlag: "../config/testdata/test-config.yml",
+	})
+	require.NoError(t, err)
+	cfg.Defaults.Extensions.Jenkins.URL = "https://jenkins.example.com"
+
+	ctx := &context.ProgramContext{Config: &cfg, View: config.NotificationsView}
+	ctx.Theme = theme.ParseTheme(ctx.Config)
+	ctx.Styles = context.InitStyles(ctx.Theme)
+
+	sidebarModel := sidebar.NewModel()
+	sidebarModel.UpdateProgramContext(ctx)
+
+	m := Model{
+		ctx:              ctx,
+		keys:             keys.Keys,
+		footer:           footer.NewModel(ctx),
+		notificationView: notificationview.NewModel(ctx),
+		prView:           prview.NewModel(ctx),
+		issueSidebar:     issueview.NewModel(ctx),
+		sidebar:          sidebarModel,
+		tabs:             tabs.NewModel(ctx),
+	}
+	pr.Number = 123
+	m.notificationView.SetSubjectPR(&prrow.Data{Primary: pr}, "test-notification-id")
+	m.prView.SetRow(m.notificationView.GetSubjectPR())
+	return m
+}
+
+// A PR opened from a notification answers the same keys as the PR list, and
+// the toggle keys pick their action from the PR's state.
+func TestNotificationPRKeysShareThePRListActions(t *testing.T) {
+	tests := []struct {
+		name string
+		key  string
+		pr   data.PullRequestData
+		want string
+	}{
+		{"x closes an open PR", "x", data.PullRequestData{State: "OPEN"}, "pr_close"},
+		{"x reopens a closed PR", "x", data.PullRequestData{State: "CLOSED"}, "pr_reopen"},
+		{"W readies a draft", "W", data.PullRequestData{State: "OPEN", IsDraft: true}, "pr_ready"},
+		{"W drafts a ready PR", "W", data.PullRequestData{State: "OPEN"}, "pr_markDraft"},
+		{"f reruns failed checks", "f", data.PullRequestData{State: "OPEN"}, "pr_rerunFailedChecks"},
+		{"i posts the AI review", "i", data.PullRequestData{State: "OPEN"}, "pr_aiReview"},
+		{"J reruns Jenkins", "J", data.PullRequestData{State: "OPEN"}, "pr_jenkinsRerun"},
+		{"m merges", "m", data.PullRequestData{State: "OPEN"}, "pr_merge"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := tc.pr
+			m := newNotificationPRModel(t, &pr)
+
+			newModel, _ := m.Update(tea.KeyPressMsg{Code: rune(tc.key[0]), Text: tc.key})
+			m = newModel.(Model)
+
+			require.Equal(t, tc.want, m.notificationView.GetPendingAction())
+		})
+	}
+}
+
+func TestToggleActionsFollowState(t *testing.T) {
+	require.Equal(t, "close", prCloseAction(&prrow.Data{Primary: &data.PullRequestData{State: "OPEN"}}))
+	require.Equal(t, "close", prCloseAction(&prrow.Data{Primary: &data.PullRequestData{State: "MERGED"}}))
+	require.Equal(t, "reopen", prCloseAction(&prrow.Data{Primary: &data.PullRequestData{State: "CLOSED"}}))
+	require.Equal(t, "close", prCloseAction(&prrow.Data{}))
+
+	require.Equal(t, "ready", prReadyAction(&prrow.Data{Primary: &data.PullRequestData{IsDraft: true}}))
+	require.Equal(t, "markDraft", prReadyAction(&prrow.Data{Primary: &data.PullRequestData{}}))
+	require.Equal(t, "markDraft", prReadyAction(&prrow.Data{}))
+
+	require.Equal(t, "close", issueCloseAction(&data.IssueData{State: "OPEN"}))
+	require.Equal(t, "reopen", issueCloseAction(&data.IssueData{State: "CLOSED"}))
+}
+
+func TestJenkinsRerunIsASilentNoOpWithoutAJenkinsURL(t *testing.T) {
+	m := newNotificationPRModel(t, &data.PullRequestData{State: "OPEN"})
+	m.ctx.Config.Defaults.Extensions.Jenkins.URL = ""
+
+	newModel, _ := m.Update(tea.KeyPressMsg{Code: 'J', Text: "J"})
+	m = newModel.(Model)
+
+	require.Empty(t, m.notificationView.GetPendingAction())
+}
+
+// p requests review on a PR opened from a notification; ctrl+p still toggles
+// the preview there, and with no PR open p toggles the preview as before.
+func TestPInNotificationsRequestsReviewAndCtrlPTogglesPreview(t *testing.T) {
+	m := newNotificationPRModel(t, &data.PullRequestData{State: "OPEN"})
+	m.sidebar.IsOpen = false
+
+	newModel, _ := m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	m = newModel.(Model)
+	require.True(t, m.sidebar.IsOpen, "ctrl+p should toggle the preview open")
+	require.False(t, m.prView.GetIsRequestingReview(), "ctrl+p must not request review")
+
+	newModel, _ = m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	m = newModel.(Model)
+	require.True(t, m.sidebar.IsOpen, "p must leave the preview as it was")
+	require.True(t, m.prView.GetIsRequestingReview(), "p should open the request review input")
+}
+
+func TestPInNotificationsWithNoPRTogglesPreview(t *testing.T) {
+	m := newNotificationPRModel(t, &data.PullRequestData{State: "OPEN"})
+	m.notificationView.ClearSubject()
+	m.sidebar.IsOpen = false
+
+	newModel, _ := m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	m = newModel.(Model)
+
+	require.True(t, m.sidebar.IsOpen, "p should toggle the preview when no PR is open")
+	require.False(t, m.prView.GetIsRequestingReview())
+}

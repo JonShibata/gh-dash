@@ -87,25 +87,17 @@ Press <kbd>v</kbd> to approve the PR. When you do, the dashboard uses the
 `gh pr review --approve` command to approve the PR. This will prompt you to add an optional comment to the approval. The comment prompt will be prefilled with
 `defaults.prApproveComment` if it is set in your configuration, which defaults to "LGTM".
 
-## `w` - Watch PR checks
+## `W` - Mark PR as Ready for Review or Back to Draft
 
-Press <kbd>w</kbd> to watch the PR check and get a desktop notification if they succeed or fail. When you do, the dashboard uses the
-`gh pr checks --watch` command to watch the PR checks.
+Press <kbd>W</kbd> to mark a draft PR as ready for review. When you do, the dashboard uses the
+`gh pr ready` command to convert the PR from draft status to ready for review. On a PR that is
+already ready for review, <kbd>W</kbd> converts it back to a draft with `gh pr ready --undo`.
 
-## `W` - Mark PR as Ready for Review
+## `x` - Close or Reopen PR
 
-Press <kbd>W</kbd> to mark the PR as ready for review. When you do, the dashboard uses the
-`gh pr ready` command to convert the PR from draft status to ready for review.
-
-## `x` - Close PR
-
-Press <kbd>x</kbd> to close the PR. When you do, the dashboard uses the `gh pr close` command to
-close the PR.
-
-## `X` - Reopen PR
-
-Press <kbd>X</kbd> to reopen a closed PR. When you do, the dashboard uses the `gh pr reopen`
-command to reopen the PR.
+Press <kbd>x</kbd> to close an open PR. When you do, the dashboard uses the
+`gh pr close` command to close the PR. On a closed PR, the same keys reopen it with
+`gh pr reopen`.
 
 <Aside type="caution" title="Watch out!">
 **Prior to v3.10.0:** When you use some commands, the dashboard acts immediately and without

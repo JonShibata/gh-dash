@@ -111,8 +111,6 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd, *IssueAction) {
 			return m, nil, &IssueAction{Type: IssueActionCheckout}
 		case key.Matches(keyMsg, keys.IssueKeys.Close):
 			return m, nil, &IssueAction{Type: IssueActionClose}
-		case key.Matches(keyMsg, keys.IssueKeys.Reopen):
-			return m, nil, &IssueAction{Type: IssueActionReopen}
 		}
 	}
 

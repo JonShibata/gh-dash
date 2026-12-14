@@ -972,9 +972,6 @@ func ReplyToReviewComment(
 	})
 }
 
-// CopilotReviewer is the gh special value that requests (or re-requests) a Copilot review.
-const CopilotReviewer = "@copilot"
-
 // RequestReviewers adds one or more users as requested reviewers on the
 // PR via `gh pr edit --add-reviewer`. Mirrors AssignPR's shape: one
 // `--add-reviewer USER` flag per username (gh accepts repeats). Returns
@@ -1032,7 +1029,7 @@ func ResolveReviewThread(
 }
 
 // UnresolveReviewThread re-opens a previously resolved thread. Same shape
-// as ResolveReviewThread; needed for the X-toggle behavior so a press on
+// as ResolveReviewThread; needed for the z-toggle behavior so a press on
 // an already-resolved thread reverses the action instead of being a
 // no-op.
 func UnresolveReviewThread(

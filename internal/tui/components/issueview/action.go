@@ -11,7 +11,6 @@ const (
 	IssueActionComment
 	IssueActionCheckout
 	IssueActionClose
-	IssueActionReopen
 )
 
 // IssueAction represents an action to be performed on an issue.

@@ -16,7 +16,6 @@ type IssueKeyMap struct {
 	Comment              key.Binding
 	Checkout             key.Binding
 	Close                key.Binding
-	Reopen               key.Binding
 	ToggleSmartFiltering key.Binding
 	ViewPRs              key.Binding
 }
@@ -42,13 +41,10 @@ var IssueKeys = IssueKeyMap{
 		key.WithKeys("C"),
 		key.WithHelp("C", "checkout"),
 	),
+	// Closes an open issue and reopens a closed one (see issueCloseAction in ui.go).
 	Close: key.NewBinding(
 		key.WithKeys("x"),
-		key.WithHelp("x", "close"),
-	),
-	Reopen: key.NewBinding(
-		key.WithKeys("X"),
-		key.WithHelp("X", "reopen"),
+		key.WithHelp("x", "close / reopen"),
 	),
 	ToggleSmartFiltering: key.NewBinding(
 		key.WithKeys("t"),
@@ -72,7 +68,6 @@ func IssueFullHelp() [][]key.Binding {
 			IssueKeys.Unassign,
 			IssueKeys.Checkout,
 			IssueKeys.Close,
-			IssueKeys.Reopen,
 			IssueKeys.ToggleSmartFiltering,
 			IssueKeys.ViewPRs,
 		},
@@ -101,6 +96,10 @@ func rebindIssueKeys(keys []config.Keybinding) error {
 			continue
 		}
 
+		if isRetiredBuiltin("issue", issueKey.Builtin) {
+			continue
+		}
+
 		log.Debug("Rebinding issue key", "builtin", issueKey.Builtin, "key", issueKey.Key)
 
 		var key *key.Binding
@@ -118,8 +117,6 @@ func rebindIssueKeys(keys []config.Keybinding) error {
 			key = &IssueKeys.Checkout
 		case "close":
 			key = &IssueKeys.Close
-		case "reopen":
-			key = &IssueKeys.Reopen
 		case "viewPrs":
 			key = &IssueKeys.ViewPRs
 		default:

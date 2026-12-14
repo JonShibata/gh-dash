@@ -56,7 +56,7 @@ type Model struct {
 	replyThenResolveThreadId string
 	// activityCursor is the index of the selected row in the Activity tab's
 	// unified list (activityItems), which is ordered newest-first, like
-	// GitHub's default comment sort. n/N move it; x/R/ctrl+r act on it
+	// GitHub's default comment sort. n/N move it; z/R/ctrl+r act on it
 	// when the selected row is a review thread. Reset to 0 on PR change; a
 	// rebuild keeps it on the same item; clamped on move.
 	activityCursor int
@@ -1447,7 +1447,7 @@ func (m *Model) threadById(id string) (data.ReviewThread, bool) {
 }
 
 // focusedThread returns the review thread for the selected list row, or
-// ok=false when the selected row is a comment/review (so x/R/ctrl+r no-op) or
+// ok=false when the selected row is a comment/review (so z/R/ctrl+r no-op) or
 // when there is no selection.
 func (m *Model) focusedThread() (data.ReviewThread, bool) {
 	sel, ok := m.selectedActivity()

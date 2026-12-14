@@ -18,7 +18,7 @@ import (
 )
 
 // activityKind tags each row in the unified activity list so the detail
-// pane knows how to render it and so x/R/ctrl+r can tell whether the selected
+// pane knows how to render it and so z/R/ctrl+r can tell whether the selected
 // row is an actionable review thread.
 type activityKind int
 
@@ -39,7 +39,7 @@ type activityItem struct {
 	kind      activityKind
 	createdAt time.Time
 	// threadId is the GraphQL thread node id, non-empty only for
-	// kindThread rows. x/R/ctrl+r act on it.
+	// kindThread rows. z/R/ctrl+r act on it.
 	threadId string
 	// ids are the REST ids that the item's `#...` URL anchors name: every
 	// comment of a thread, or the one comment or review.
@@ -361,7 +361,7 @@ func (m *Model) renderActivityHeader(width int) string {
 	if count > 0 {
 		pos = m.activityCursor + 1
 	}
-	legend := " · n/N select · j/k/g/G scroll · x resolve · R reply · ctrl+r reply+resolve"
+	legend := " · n/N select · j/k/g/G scroll · z resolve · R reply · ctrl+r reply+resolve"
 	line := lipgloss.JoinHorizontal(
 		lipgloss.Top,
 		accent.Render(fmt.Sprintf("%s %d/%d", constants.CommentsIcon, pos, count)),

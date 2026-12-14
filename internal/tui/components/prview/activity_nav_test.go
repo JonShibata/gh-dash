@@ -114,7 +114,7 @@ func TestActivityListIncludesReviewsBeyondPrimaryWindow(t *testing.T) {
 	require.Contains(t, stripANSI(m.activityItems[3].row), "ai-reviewer")
 }
 
-// The list mixes threads with plain PR comments. x/r/R only act on review
+// The list mixes threads with plain PR comments. z/r/R only act on review
 // threads, so FocusedThread must report a thread when a thread row is
 // selected and ok=false when a comment row is selected.
 func TestActivitySelectionMapsToThread(t *testing.T) {
@@ -155,7 +155,7 @@ func TestActivitySelectionMapsToThread(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "T1", id)
 
-	// Comment row selected → not a thread, so x/r/R no-op.
+	// Comment row selected → not a thread, so z/r/R no-op.
 	m.activityCursor = 0
 	_, _, ok = m.FocusedThread()
 	require.False(t, ok)

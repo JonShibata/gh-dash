@@ -32,12 +32,14 @@ or add a new section, update your configuration.
 Press <kbd>r</kbd> to refresh the current section's work items. When you do, the dashboard reruns
 the defined query for the section and displays the returned work items.
 
-## `R` - Refresh All Sections
+## Refresh All Sections
 
-Press <kbd>R</kbd> to refresh every section in the dashboard's current view. When you do, the
-dashboard reruns the defined query for every section and displays the returned work items for the
-current section. When you navigate to another section, it displays the updated work items for that
-section.
+This command has no default key. Bind one with the `refreshAll` builtin in your
+[keybindings](/configuration/keybindings/). When you use it, the dashboard reruns the defined query
+for every section in the current view and displays the returned work items for the current section.
+When you navigate to another section, it displays the updated work items for that section.
+
+<kbd>R</kbd> replies to the focused review thread in the fullscreen PR detail view.
 
 ## `s` - Switch View
 

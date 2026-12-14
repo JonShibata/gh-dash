@@ -51,7 +51,6 @@ func TestUpdateReturnsCorrectActions(t *testing.T) {
 		{"comment key", "c", IssueActionComment},
 		{"checkout key", "C", IssueActionCheckout},
 		{"close key", "x", IssueActionClose},
-		{"reopen key", "X", IssueActionReopen},
 	}
 
 	for _, tc := range testCases {
@@ -142,7 +141,6 @@ func TestIssueActionTypes(t *testing.T) {
 		IssueActionComment,
 		IssueActionCheckout,
 		IssueActionClose,
-		IssueActionReopen,
 	}
 
 	seen := make(map[IssueActionType]bool)

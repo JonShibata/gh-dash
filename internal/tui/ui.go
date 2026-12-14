@@ -329,10 +329,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// and the input renders inline beneath the focused
 				// thread (instead of jumping to Overview).
 				return m, m.openSidebarForReply(m.prView.SetIsReplyingToReview)
-			case onActivity && hasThread && key.Matches(msg, keys.PRKeys.Close):
-				// x → resolve / unresolve focused thread. Wins over the
-				// global Close binding only inside this scope. Toggle
-				// based on the thread's current IsResolved.
+			case onActivity && hasThread && key.Matches(msg, keys.PRKeys.ResolveThread):
+				// z → resolve / unresolve focused thread, based on the
+				// thread's current IsResolved.
 				if currSection != nil {
 					action := "resolveThread:" + tid
 					if isResolved {
@@ -471,12 +470,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			key.Matches(msg, keys.PRKeys.Diff):
 			return m, m.openCommitDiff()
 
-		case m.ctx.View == config.PRsView && currRowData != nil &&
-			key.Matches(msg, keys.PRKeys.RequestReview):
-			// `p` is universally TogglePreview, but inside PRsView with
-			// a selected PR we repurpose it for "people" → request
-			// review. The override is contextual: outside PRsView (or
-			// without a selected row), `p` still toggles the preview.
+		case key.Matches(msg, keys.PRKeys.RequestReview) &&
+			((m.ctx.View == config.PRsView && currRowData != nil) ||
+				(m.ctx.View == config.NotificationsView && m.notificationView.GetSubjectPR() != nil)):
+			// `p` is universally TogglePreview, but on a selected PR (in the PR list
+			// or opened from a notification) we repurpose it for "people" → request
+			// review. Everywhere else `p` still toggles the preview, and ctrl+p
+			// always does.
 			return m, m.openSidebarForPRInput(m.prView.SetIsRequestingReview)
 
 		case key.Matches(msg, m.keys.TogglePreview):
@@ -528,12 +528,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			newSections, fetchSectionsCmds := m.fetchAllViewSections()
 			m.setCurrentViewSections(newSections)
 			cmds = append(cmds, fetchSectionsCmds)
-
-		case key.Matches(msg, m.keys.Redraw):
-			// bubbletea v2's full-repaint trigger: clearScreen() marks the
-			// ultraviolet screen for a full redraw, resyncing its cell model
-			// with the terminal (resolves the old "no repaintMsg in v2" TODO).
-			cmds = append(cmds, tea.ClearScreen)
 
 		case key.Matches(msg, m.keys.Search):
 			if currSection != nil {
@@ -627,6 +621,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(cmds, m.switchSelectedView())
 			}
 		case m.ctx.View == config.PRsView:
+			if pr, ok := currRowData.(*prrow.Data); ok && pr != nil {
+				confirm := func(action string) tea.Cmd {
+					return m.promptConfirmation(currSection, action)
+				}
+				if cmd, handled := m.prKeyCmd(msg, pr, confirm); handled {
+					return m, cmd
+				}
+			}
+
 			switch {
 			case key.Matches(msg, keys.PRKeys.PrevSidebarTab),
 				key.Matches(msg, keys.PRKeys.NextSidebarTab):
@@ -641,103 +644,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case key.Matches(msg, m.keys.OpenGithub):
 				cmds = append(cmds, m.openBrowser())
 
-			case key.Matches(msg, keys.PRKeys.Approve):
-				return m, m.openSidebarForPRInput(m.prView.SetIsApproving)
-
-			case key.Matches(msg, keys.PRKeys.Assign):
-				return m, m.openSidebarForPRInput(m.prView.SetIsAssigning)
-
-			case key.Matches(msg, keys.PRKeys.Unassign):
-				return m, m.openSidebarForPRInput(m.prView.SetIsUnassigning)
-
-			case key.Matches(msg, keys.PRKeys.Label):
-				return m, m.openSidebarForPRInput(m.prView.SetIsLabeling)
-
-			case key.Matches(msg, keys.PRKeys.Comment):
-				return m, m.openSidebarForPRInput(m.prView.SetIsCommenting)
-
-			case key.Matches(msg, keys.PRKeys.ReviewThreadReply):
-				return m, m.openSidebarForPRInput(m.prView.SetIsReplyingToReview)
-
-			case key.Matches(msg, keys.PRKeys.Close):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "close")
-				}
-				return m, cmd
-
-			case key.Matches(msg, keys.PRKeys.Ready):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "ready")
-				}
-				return m, cmd
-
-			case key.Matches(msg, keys.PRKeys.MarkDraft):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "markDraft")
-				}
-				return m, cmd
-
-			case key.Matches(msg, keys.PRKeys.Reopen):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "reopen")
-				}
-				return m, cmd
-
-			case key.Matches(msg, keys.PRKeys.Merge):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "merge")
-				}
-				return m, cmd
-
-			case key.Matches(msg, keys.PRKeys.Update):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "update")
-				}
-				return m, cmd
-
-			case key.Matches(msg, keys.PRKeys.ApproveWorkflows):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "approveWorkflows")
-				}
-				return m, cmd
-
-			case key.Matches(msg, keys.PRKeys.RerunFailedChecks):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "rerunFailedChecks")
-				}
-				return m, cmd
-
-			case key.Matches(msg, keys.PRKeys.CopilotReview):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "copilotReview")
-				}
-				return m, cmd
-
-			case key.Matches(msg, keys.PRKeys.JenkinsRerun):
-				// Silent no-op when Jenkins extension not configured.
-				// Hiding from help dynamically would need per-row mutation
-				// of the binding; not worth it for a fork-only feature.
-				if currRowData != nil && m.ctx.Config.Defaults.Extensions.Jenkins.URL != "" {
-					cmd = m.promptConfirmation(currSection, "jenkinsRerun")
-				}
-				return m, cmd
-
-			case key.Matches(msg, keys.PRKeys.AIReview):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "aiReview")
-				}
-				return m, cmd
-
 			case key.Matches(msg, keys.PRKeys.ViewIssues):
 				cmds = append(cmds, m.switchSelectedView())
-
-			case key.Matches(msg, keys.PRKeys.SummaryViewMore):
-				m.prView.SetSummaryViewMore()
-				m.syncSidebar()
-				return m, nil
-
-			case key.Matches(msg, keys.PRKeys.OpenFirstFailed):
-				cmds = append(cmds, m.openFirstFailedCheck())
 			}
 		case m.ctx.View == config.IssuesView:
 			switch {
@@ -764,14 +672,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, cmd
 
 			case key.Matches(msg, keys.IssueKeys.Close):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "close")
-				}
-				return m, cmd
-
-			case key.Matches(msg, keys.IssueKeys.Reopen):
-				if currRowData != nil {
-					cmd = m.promptConfirmation(currSection, "reopen")
+				if issue, ok := currRowData.(*data.IssueData); ok && issue != nil {
+					cmd = m.promptConfirmation(currSection, issueCloseAction(issue))
 				}
 				return m, cmd
 
@@ -796,82 +698,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// PR keybindings when viewing a PR notification
 			case m.notificationView.GetSubjectPR() != nil:
 				// Check for PR actions first (before updating prView)
-				if !m.prView.IsTextInputBoxFocused() {
-					action := prview.MsgToAction(msg)
-					if action != nil {
-						switch action.Type {
-						case prview.PRActionApprove:
-							return m, m.openSidebarForPRInput(m.prView.SetIsApproving)
+				if pr := m.notificationView.GetSubjectPR(); pr != nil && !m.prView.IsTextInputBoxFocused() {
+					if cmd, handled := m.prKeyCmd(msg, pr, m.promptConfirmationForNotificationPR); handled {
+						return m, cmd
+					}
 
-						case prview.PRActionAssign:
-							return m, m.openSidebarForPRInput(m.prView.SetIsAssigning)
-
-						case prview.PRActionUnassign:
-							return m, m.openSidebarForPRInput(m.prView.SetIsUnassigning)
-
-						case prview.PRActionLabel:
-							return m, m.openSidebarForPRInput(m.prView.SetIsLabeling)
-
-						case prview.PRActionComment:
-							return m, m.openSidebarForPRInput(m.prView.SetIsCommenting)
-
-						case prview.PRActionReviewThreadReply:
-							return m, m.openSidebarForPRInput(m.prView.SetIsReplyingToReview)
-
-						case prview.PRActionRequestReview:
-							return m, m.openSidebarForPRInput(m.prView.SetIsRequestingReview)
-
-						case prview.PRActionDiff:
-							if pr := m.notificationView.GetSubjectPR(); pr != nil {
-								if common.HasPatchViewer() {
-									cmd = common.ViewPRPatch(pr.GetNumber(), pr.GetRepoNameWithOwner())
-								} else {
-									cmd = common.DiffPR(pr.GetNumber(), pr.GetRepoNameWithOwner(),
-										m.ctx.Config.GetFullScreenDiffPagerEnv())
-								}
-							}
-							return m, cmd
-
-						case prview.PRActionCheckout:
-							if pr := m.notificationView.GetSubjectPR(); pr != nil {
-								cmd, _ = notificationssection.CheckoutPR(
-									m.ctx, pr.GetNumber(), pr.GetRepoNameWithOwner())
-							}
-							return m, cmd
-
-						case prview.PRActionClose:
-							cmd = m.promptConfirmationForNotificationPR("close")
-							return m, cmd
-
-						case prview.PRActionReady:
-							cmd = m.promptConfirmationForNotificationPR("ready")
-							return m, cmd
-
-						case prview.PRActionMarkDraft:
-							cmd = m.promptConfirmationForNotificationPR("markDraft")
-							return m, cmd
-
-						case prview.PRActionReopen:
-							cmd = m.promptConfirmationForNotificationPR("reopen")
-							return m, cmd
-
-						case prview.PRActionMerge:
-							cmd = m.promptConfirmationForNotificationPR("merge")
-							return m, cmd
-
-						case prview.PRActionUpdate:
-							cmd = m.promptConfirmationForNotificationPR("update")
-							return m, cmd
-
-						case prview.PRActionApproveWorkflows:
-							cmd = m.promptConfirmationForNotificationPR("approveWorkflows")
-							return m, cmd
-
-						case prview.PRActionSummaryViewMore:
-							m.prView.SetSummaryViewMore()
-							m.syncSidebar()
-							return m, nil
+					switch {
+					case key.Matches(msg, keys.PRKeys.Diff):
+						if common.HasPatchViewer() {
+							cmd = common.ViewPRPatch(pr.GetNumber(), pr.GetRepoNameWithOwner())
+						} else {
+							cmd = common.DiffPR(pr.GetNumber(), pr.GetRepoNameWithOwner(),
+								m.ctx.Config.GetFullScreenDiffPagerEnv())
 						}
+						return m, cmd
+
+					case key.Matches(msg, keys.PRKeys.Checkout):
+						cmd, _ = notificationssection.CheckoutPR(
+							m.ctx, pr.GetNumber(), pr.GetRepoNameWithOwner())
+						return m, cmd
 					}
 				}
 
@@ -914,11 +759,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						return m, cmd
 
 					case issueview.IssueActionClose:
-						cmd = m.promptConfirmationForNotificationIssue("close")
-						return m, cmd
-
-					case issueview.IssueActionReopen:
-						cmd = m.promptConfirmationForNotificationIssue("reopen")
+						cmd = m.promptConfirmationForNotificationIssue(
+							issueCloseAction(m.notificationView.GetSubjectIssue()))
 						return m, cmd
 					}
 				}
@@ -1791,6 +1633,95 @@ func (m *Model) backToNotification() tea.Cmd {
 	keys.SetNotificationSubject(keys.NotificationSubjectNone)
 	m.sidebar.ScrollToTop()
 	return m.syncSidebar()
+}
+
+// prCloseAction is what the close key does to a PR: reopen it when closed, else close it.
+func prCloseAction(pr *prrow.Data) string {
+	if pr.Primary != nil && pr.Primary.State == "CLOSED" {
+		return "reopen"
+	}
+	return "close"
+}
+
+// prReadyAction is what the ready key does to a PR: mark a draft ready, else back to draft.
+func prReadyAction(pr *prrow.Data) string {
+	if pr.Primary != nil && pr.Primary.IsDraft {
+		return "ready"
+	}
+	return "markDraft"
+}
+
+// issueCloseAction is what the close key does to an issue: reopen it when closed,
+// else close it.
+func issueCloseAction(issue *data.IssueData) string {
+	if issue.State == "CLOSED" {
+		return "reopen"
+	}
+	return "close"
+}
+
+// prKeyCmd runs the PR action bound to msg and reports whether it handled the key.
+// The PR list and a PR opened from a notification share it. confirm shows the
+// confirmation prompt where each of them keeps it.
+func (m *Model) prKeyCmd(
+	msg tea.KeyMsg,
+	pr *prrow.Data,
+	confirm func(action string) tea.Cmd,
+) (tea.Cmd, bool) {
+	switch {
+	case key.Matches(msg, keys.PRKeys.Approve):
+		return m.openSidebarForPRInput(m.prView.SetIsApproving), true
+
+	case key.Matches(msg, keys.PRKeys.Assign):
+		return m.openSidebarForPRInput(m.prView.SetIsAssigning), true
+
+	case key.Matches(msg, keys.PRKeys.Unassign):
+		return m.openSidebarForPRInput(m.prView.SetIsUnassigning), true
+
+	case key.Matches(msg, keys.PRKeys.Label):
+		return m.openSidebarForPRInput(m.prView.SetIsLabeling), true
+
+	case key.Matches(msg, keys.PRKeys.Comment):
+		return m.openSidebarForPRInput(m.prView.SetIsCommenting), true
+
+	case key.Matches(msg, keys.PRKeys.Close):
+		return confirm(prCloseAction(pr)), true
+
+	case key.Matches(msg, keys.PRKeys.Ready):
+		return confirm(prReadyAction(pr)), true
+
+	case key.Matches(msg, keys.PRKeys.Merge):
+		return confirm("merge"), true
+
+	case key.Matches(msg, keys.PRKeys.Update):
+		return confirm("update"), true
+
+	case key.Matches(msg, keys.PRKeys.ApproveWorkflows):
+		return confirm("approveWorkflows"), true
+
+	case key.Matches(msg, keys.PRKeys.RerunFailedChecks):
+		return confirm("rerunFailedChecks"), true
+
+	case key.Matches(msg, keys.PRKeys.AIReview):
+		return confirm("aiReview"), true
+
+	case key.Matches(msg, keys.PRKeys.JenkinsRerun):
+		// Silent no-op when the Jenkins extension is not configured.
+		if m.ctx.Config.Defaults.Extensions.Jenkins.URL == "" {
+			return nil, true
+		}
+		return confirm("jenkinsRerun"), true
+
+	case key.Matches(msg, keys.PRKeys.SummaryViewMore):
+		m.prView.SetSummaryViewMore()
+		m.syncSidebar()
+		return nil, true
+
+	case key.Matches(msg, keys.PRKeys.OpenFirstFailed):
+		return m.openFirstFailedCheck(pr), true
+	}
+
+	return nil, false
 }
 
 func (m *Model) promptConfirmation(currSection section.Section, action string) tea.Cmd {
@@ -2752,6 +2683,18 @@ func (m *Model) executeNotificationAction(action string) tea.Cmd {
 	case "pr_approveWorkflows":
 		if pr != nil {
 			return tasks.ApproveWorkflows(m.ctx, sid, pr)
+		}
+	case "pr_rerunFailedChecks":
+		if pr != nil {
+			return tasks.RerunFailedChecksOnPR(m.ctx, sid, pr)
+		}
+	case "pr_aiReview":
+		if pr != nil {
+			return tasks.AIReviewPR(m.ctx, sid, pr)
+		}
+	case "pr_jenkinsRerun":
+		if pr != nil {
+			return tasks.TriggerJenkinsRerun(m.ctx, sid, pr)
 		}
 	case "issue_close":
 		if issue != nil {

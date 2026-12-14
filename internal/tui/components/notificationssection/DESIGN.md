@@ -296,12 +296,10 @@ When viewing a PR notification in the preview pane, all PR-specific keybindings 
 | c | Comment |
 | d | View diff |
 | C/Space | Checkout branch |
-| x | Close PR |
-| X | Reopen PR |
-| W | Mark ready for review |
+| x | Close or reopen PR |
+| W | Mark ready for review, or back to draft |
 | m | Merge PR |
 | u | Update from base branch |
-| w | Watch checks |
 | [ | Previous sidebar tab |
 | ] | Next sidebar tab |
 | e | Expand description |
@@ -314,8 +312,7 @@ Similarly, when viewing an Issue notification, Issue-specific keybindings are av
 | a | Assign |
 | A | Unassign |
 | c | Comment |
-| x | Close issue |
-| X | Reopen issue |
+| x | Close or reopen issue |
 
 The `?` help display dynamically updates to show the applicable keybindings based on what type of notification content is being viewed.
 

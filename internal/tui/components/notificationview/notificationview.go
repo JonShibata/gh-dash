@@ -86,7 +86,8 @@ func (m *Model) UpdateProgramContext(ctx *context.ProgramContext) {
 }
 
 // SetPendingPRAction sets a pending PR action and returns the confirmation prompt.
-// action is one of: "close", "reopen", "ready", "merge", "update"
+// action is one of: "close", "reopen", "ready", "markDraft", "merge", "update",
+// "approveWorkflows", "rerunFailedChecks", "aiReview", "jenkinsRerun"
 // Returns empty string if no subject PR is set.
 func (m *Model) SetPendingPRAction(action string) string {
 	if m.subjectPR == nil {
@@ -102,6 +103,12 @@ func (m *Model) SetPendingPRAction(action string) string {
 		actionDisplay = "convert back to draft"
 	case "approveWorkflows":
 		actionDisplay = "approve all workflows for"
+	case "rerunFailedChecks":
+		actionDisplay = "rerun failed checks on"
+	case "aiReview":
+		actionDisplay = "post /ai-review on"
+	case "jenkinsRerun":
+		actionDisplay = "trigger a Jenkins rerun for"
 	}
 	m.pendingPrompt = fmt.Sprintf(
 		"Are you sure you want to %s PR #%d? (y/N)",
